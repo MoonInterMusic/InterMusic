@@ -494,7 +494,7 @@ async function createWindow() {
     frame: false,
     title: 'InterMusic', backgroundColor: '#0c0c0e', autoHideMenuBar: true,
     ...(fs.existsSync(ICON) ? { icon: ICON } : {}),
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), webviewTag: true, backgroundThrottling: false },
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), backgroundThrottling: false },
   });
   mainWin = win;
   win.on('maximize', () => win.webContents.send('win-max', true));
@@ -533,16 +533,6 @@ else {
     w.focus();
   });
   app.whenReady().then(async () => {
-    const ublockDir = path.join(__dirname, 'ublock').replace('app.asar', 'app.asar.unpacked');
-    try {
-      const loader = session.defaultSession.extensions?.loadExtension?.bind(session.defaultSession.extensions)
-        || session.defaultSession.loadExtension?.bind(session.defaultSession);
-      if (loader && fs.existsSync(ublockDir)) await loader(ublockDir, { allowFileAccess: true });
-    } catch {}
-    const AD_RE = /doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google\.|youtube\.com\/(?:pagead\/|api\/stats\/ads|get_midroll_info|ptracking)/i;
-    session.defaultSession.webRequest.onBeforeRequest((details, cb) => {
-      cb({ cancel: AD_RE.test(details.url) });
-    });
     session.defaultSession.webRequest.onHeadersReceived({ urls: ['*://*.googlevideo.com/*'] }, (details, cb) => {
       const headers = { ...details.responseHeaders, 'Access-Control-Allow-Origin': ['*'] };
       cb({ responseHeaders: headers });

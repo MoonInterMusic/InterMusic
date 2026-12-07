@@ -2,8 +2,10 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { getJSON, trackIds, prefetch, mapDzAlbum, mapDzTrack, mapDzArtist, GENRES } from './api';
 import useYouTube from './useYouTube';
 import useList from './useList';
+import { recordPlay } from './useHistory';
 import Nav from './components/Nav';
 import Hero from './components/Hero';
+import Home from './components/Home';
 import Carousel from './components/Carousel';
 import Artists from './components/Artists';
 import TrackList from './components/TrackList';
@@ -88,8 +90,10 @@ function Section({ id, title, kicker, children }) {
   return (
     <section className="section" id={id}>
       <header className="section-head">
-        {kicker && <span className="section-kicker">{kicker}</span>}
-        <h2 className="section-title">{title}</h2>
+        <div className="section-head-l">
+          {kicker && <span className="section-kicker">{kicker}</span>}
+          <h2 className="section-title">{title}</h2>
+        </div>
       </header>
       {children}
     </section>
@@ -116,7 +120,6 @@ export default function App() {
   const { items: liked, has, toggle, reorderTracks, reorderPlaylist, removeFromPlaylist } = useList();
   const openPl = openPlId ? liked.playlist.find(p => p.id === openPlId) || null : null;
   const toastTimer = useRef(null);
-  const videoRef = useRef(null);
   const reqId = useRef(0);
   const nav = useRef({});
   const autoThemeRef = useRef(null);
@@ -128,7 +131,7 @@ export default function App() {
     toastTimer.current = setTimeout(() => setToast(''), 2600);
   }, []);
 
-  const yt = useYouTube(videoRef, {
+  const yt = useYouTube({
     onEnded: () => nav.current.next(),
     onFail: () => { showToast('Introuvable sur YouTube, morceau suivant'); nav.current.next(); },
   });
@@ -255,6 +258,16 @@ export default function App() {
   }, []);
 
   const current = queue[index] || null;
+
+  // A play counts for the history (and the personal mixes) after 30 s, or half of a short track.
+  const recordedRef = useRef('');
+  useEffect(() => {
+    if (!current || !yt.playing) return;
+    const key = `${reqId.current}:${current.id}`;
+    if (recordedRef.current === key) return;
+    const need = Math.min(30, (yt.duration || current.duration || 60) / 2);
+    if (yt.time >= need) { recordedRef.current = key; recordPlay(current); }
+  }, [yt.time, yt.playing, current]);
   const currentLiked = current ? has('track', current.id) : false;
 
   useEffect(() => {
@@ -387,9 +400,13 @@ export default function App() {
         </Section>
       </main>
       ) : (<>
-      <Hero items={albums.slice(0, 7)} onPick={playAlbum} onFlow={startFlow} flowLoading={flowLoading} spinning={yt.playing} />
-      <main className="view">
-        <Section id="albums" kicker="Cette semaine" title="Top albums">
+      <Home currentId={current?.id} playing={yt.playing} onFlow={startFlow} flowLoading={flowLoading}
+        onPlayTrack={(list, i) => { autoThemeRef.current = { tracks: list }; playAt(list, i); }}
+        onPlayMix={m => { startPlaylist(m.tracks, false); showToast(`${m.title} — c'est parti`); }}>
+        <Section id="une" kicker="Cette semaine" title="À la une">
+          <Hero items={albums.slice(0, 7)} onPick={playAlbum} spinning={yt.playing} />
+        </Section>
+        <Section id="albums" kicker="Classement" title="Top albums">
           <Carousel items={albums} onPick={playAlbum} loading={!albums.length} />
         </Section>
         <Section id="artistes" kicker="En ce moment" title="Artistes du moment">
@@ -407,13 +424,13 @@ export default function App() {
             <Carousel items={genre.items} onPick={playAlbum} loading={!genre.items.length} />
           </Section>
         )}
-      </main>
+      </Home>
       </>)}
       <footer className="footer" />
 
       <LyricsView open={lyricsOpen} track={current} yt={yt} onClose={() => setLyricsOpen(false)}
         onArtist={() => current?.artistId && openArtist({ id: current.artistId, name: current.artist })} />
-      <NowPlaying videoRef={videoRef} directAudio={yt.directAudio} wvId={yt.wvId} wvRef={yt.wvRef} track={current} open={panel} onToggle={() => setPanel(p => !p)}
+      <NowPlaying track={current} open={panel} onToggle={() => setPanel(p => !p)}
         queue={queue} index={index} onPick={i => playAt(queue, i)} />
       <Player track={current} yt={yt} onPrev={() => nav.current.prev()} onNext={() => nav.current.next()}
         hasNext={index + 1 < queue.length} panel={panel} onPanel={() => setPanel(p => !p)}

@@ -1,6 +1,6 @@
 {
   "name": "intermusic",
-  "version": "1.0.9",
+  "version": "1.1.0",
   "description": "Lecteur de musique desktop sous Electron",
   "author": "MoonInterMusic",
   "type": "module",
@@ -29,9 +29,6 @@
       "dist/**",
       "electron/**",
       "build/icon.png"
-    ],
-    "asarUnpack": [
-      "electron/ublock/**"
     ],
     "directories": {
       "output": "release"

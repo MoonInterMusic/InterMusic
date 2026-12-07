@@ -2,37 +2,11 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { getSettings } from './useSettings';
 import { FREQS, Q, bandType, normalizeEq } from './eq';
 
-let apiPromise;
-function loadApi() {
-  if (!apiPromise) apiPromise = new Promise(resolve => {
-    if (window.YT?.Player) return resolve(window.YT);
-    window.onYouTubeIframeAPIReady = () => resolve(window.YT);
-    const s = document.createElement('script');
-    s.src = 'https://www.youtube.com/iframe_api';
-    document.head.appendChild(s);
-  });
-  return apiPromise;
-}
-
-const WV_CSS = `
-  ytd-masthead, #secondary, #below, #comments, #masthead-container, ytd-mini-guide-renderer, tp-yt-app-drawer,
-  .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer { display: none !important; }
-  html, body { overflow: hidden !important; background: #000 !important; margin: 0 !important; }
-  #player, #movie_player { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 9999 !important; max-width: none !important; }
-`;
-
-// Direct ad-free <audio> stream via InnerTube VISIONOS (tryliner/desktop approach),
-// with YouTube IFrame + <webview> fallback if needed.
-export default function useYouTube(containerRef, { onEnded, onFail }) {
-  const player = useRef(null);
-  const ready = useRef(null);
+// Ad-free audio only: InnerTube (VISIONOS) stream URLs played by a single <audio> element.
+export default function useYouTube({ onEnded, onFail }) {
   const audioRef = useRef(null);
-  const cands = useRef({ ids: [], i: 0 });
+  const cands = useRef({ ids: [], i: 0, retried: false });
   const loadSeq = useRef(0);
-  const stallTimer = useRef(null);
-  const wvRef = useRef(null);
-  const wvReady = useRef(false);
-  const wvEnded = useRef(false);
   const volRef = useRef(80);
   const handlers = useRef({});
   handlers.current = { onEnded, onFail };
@@ -41,39 +15,34 @@ export default function useYouTube(containerRef, { onEnded, onFail }) {
   const [buffering, setBuffering] = useState(false);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [wvId, setWvId] = useState(null);
   const [directAudio, setDirectAudio] = useState(false);
 
-  const stopAll = useCallback(() => {
-    clearTimeout(stallTimer.current);
+  // Resolve and start candidate ids from index `from`; returns true once one plays.
+  const playFrom = useCallback(async (seq, from, startAt = 0) => {
     const a = audioRef.current;
-    if (a) { a.pause(); a.removeAttribute('src'); a.load(); }
-    player.current?.stopVideo?.();
-    setWvId(null);
-    setDirectAudio(false);
-    wvReady.current = false;
+    const { ids } = cands.current;
+    for (let i = from; i < Math.min(from + 4, ids.length); i++) {
+      if (seq !== loadSeq.current) return true;
+      const stream = await window.api?.ytAudio?.(ids[i]).catch(() => null);
+      if (seq !== loadSeq.current) return true;
+      if (!stream?.url || !a) continue;
+      cands.current.i = i;
+      setDirectAudio(true);
+      if (stream.duration) setDuration(stream.duration);
+      window.dispatchEvent(new CustomEvent('intermusic-loudness', { detail: stream.loudnessGain || 0 }));
+      a.src = stream.url;
+      a.volume = volRef.current / 100;
+      if (startAt > 0) a.currentTime = startAt;
+      try {
+        await a.play();
+        return true;
+      } catch {
+        a.removeAttribute('src');
+      }
+    }
+    return false;
   }, []);
 
-  const tryNext = useCallback((p, errCode) => {
-    clearTimeout(stallTimer.current);
-    const c = cands.current;
-    if ((errCode === 101 || errCode === 150) && c.ids[c.i]) {
-      p.stopVideo?.();
-      wvReady.current = false;
-      wvEnded.current = false;
-      setBuffering(true);
-      setWvId(c.ids[c.i]);
-      return;
-    }
-    if (++c.i < c.ids.length) {
-      p.loadVideoById(c.ids[c.i]);
-      stallTimer.current = setTimeout(() => tryNext(p), 5000);
-    } else {
-      handlers.current.onFail?.();
-    }
-  }, []);
-
-  // Native HTML5 <audio> element for direct ad-free streams.
   useEffect(() => {
     const a = new Audio();
     if (window.api) a.crossOrigin = 'anonymous';
@@ -91,6 +60,7 @@ export default function useYouTube(containerRef, { onEnded, onFail }) {
     let phase = 0;
     let wasZero = true;
 
+    const setShaking = on => document.documentElement.classList.toggle('shaking', on);
     const resetShake = () => {
       if (wasZero) return;
       wasZero = true;
@@ -187,23 +157,41 @@ export default function useYouTube(containerRef, { onEnded, onFail }) {
 
     const onPlay = () => {
       setPlaying(true); setBuffering(false);
+      const st = getSettings();
+      setShaking(!!st.bassShake && !st.reduceMotion);
       ensureAnalyser();
       if (actx?.state === 'suspended') actx.resume().catch(() => {});
       if (!rafId) rafId = requestAnimationFrame(tickShake);
     };
-    const onPause = () => { setPlaying(false); if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } resetShake(); };
+    const onPause = () => { setPlaying(false); if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } resetShake(); setShaking(false); };
     const onWaiting = () => setBuffering(true);
     const onPlaying = () => {
       setPlaying(true); setBuffering(false);
+      cands.current.retried = false;
       if (!rafId && analyser) rafId = requestAnimationFrame(tickShake);
     };
     const onTime = () => setTime(a.currentTime || 0);
     const onMeta = () => { if (Number.isFinite(a.duration) && a.duration > 0) setDuration(a.duration); };
     const onEnd = () => handlers.current.onEnded?.();
-    const onErr = () => {
+    // Stream error (e.g. expired URL after a long pause): re-resolve the same video once and resume
+    // where it stopped, then try the next candidates, then give up.
+    const onErr = async () => {
       if (!a.getAttribute('src')) return;
-      setDirectAudio(false);
-      ready.current?.then(p => tryNext(p)).catch(() => handlers.current.onFail?.());
+      const seq = loadSeq.current;
+      const c = cands.current;
+      const at = a.currentTime || 0;
+      setBuffering(true);
+      if (!c.retried) {
+        c.retried = true;
+        if (await playFrom(seq, c.i, at)) return;
+      }
+      if (seq !== loadSeq.current) return;
+      if (!(await playFrom(seq, c.i + 1))) {
+        if (seq !== loadSeq.current) return;
+        setBuffering(false);
+        setDirectAudio(false);
+        handlers.current.onFail?.();
+      }
     };
     a.addEventListener('play', onPlay);
     a.addEventListener('pause', onPause);
@@ -219,6 +207,7 @@ export default function useYouTube(containerRef, { onEnded, onFail }) {
       if (window.__imAnalyser === analyser) window.__imAnalyser = null;
       if (rafId) cancelAnimationFrame(rafId);
       resetShake();
+      setShaking(false);
       try { actx?.close(); } catch {}
       a.pause();
       a.removeAttribute('src');
@@ -231,175 +220,41 @@ export default function useYouTube(containerRef, { onEnded, onFail }) {
       a.removeEventListener('ended', onEnd);
       a.removeEventListener('error', onErr);
     };
-  }, [tryNext]);
-
-  useEffect(() => {
-    // React never owns this node: YT replaces it with its iframe.
-    const host = document.createElement('div');
-    containerRef.current.appendChild(host);
-    ready.current = loadApi().then(YT => new Promise(resolve => {
-      const p = new YT.Player(host, {
-        width: '100%',
-        height: '100%',
-        playerVars: { playsinline: 1, rel: 0, modestbranding: 1, origin: window.location.origin },
-        events: {
-          onReady: () => { player.current = p; resolve(p); },
-          onStateChange: e => {
-            if (wvId || directAudio) return;
-            setPlaying(e.data === 1);
-            setBuffering(e.data === 3);
-            if (e.data === 1 || e.data === 2) clearTimeout(stallTimer.current);
-            if (e.data === 1) setDuration(p.getDuration());
-            if (e.data === 0) handlers.current.onEnded?.();
-          },
-          onError: e => {
-            if (!directAudio) tryNext(p, e.data);
-          },
-        },
-      });
-    }));
-    return () => clearTimeout(stallTimer.current);
-  }, [containerRef, tryNext]);
-
-  // Attach listeners & state poller when VEVO/official clip webview is active.
-  useEffect(() => {
-    if (!wvId) return;
-    const wv = wvRef.current;
-    if (!wv) return;
-
-    const onDomReady = () => {
-      wvReady.current = true;
-      wv.insertCSS(WV_CSS).catch(() => {});
-      wv.executeJavaScript(`
-        (() => {
-          const v = document.querySelector('video');
-          if (v) { v.volume = ${volRef.current / 100}; v.play().catch(() => {}); }
-        })()
-      `).catch(() => {});
-    };
-
-    wv.addEventListener('dom-ready', onDomReady);
-    const poll = setInterval(() => {
-      if (!wvReady.current) return;
-      wv.executeJavaScript(`
-        (() => {
-          const skip = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-overlay-close-button');
-          if (skip) skip.click();
-          const v = document.querySelector('video');
-          if (!v) return null;
-          const ad = document.querySelector('#movie_player.ad-showing, .ad-showing');
-          if (ad) {
-            v.muted = true;
-            if (Number.isFinite(v.duration) && v.duration > 0) v.currentTime = v.duration;
-            return null;
-          }
-          if (v.muted) v.muted = false;
-          return { t: v.currentTime || 0, d: v.duration || 0, p: !v.paused && !v.ended, e: v.ended, r: v.readyState };
-        })()
-      `).then(s => {
-        if (!s) return;
-        setTime(s.t);
-        if (s.d && Number.isFinite(s.d)) setDuration(s.d);
-        setPlaying(s.p);
-        setBuffering(!s.p && s.r < 3 && !s.e);
-        if (s.e && !wvEnded.current) {
-          wvEnded.current = true;
-          handlers.current.onEnded?.();
-        }
-      }).catch(() => {});
-    }, 400);
-
-    return () => {
-      wv.removeEventListener('dom-ready', onDomReady);
-      clearInterval(poll);
-    };
-  }, [wvId]);
-
-  useEffect(() => {
-    if (!playing || wvId || directAudio) return;
-    const t = setInterval(() => setTime(player.current?.getCurrentTime() || 0), 400);
-    return () => clearInterval(t);
-  }, [playing, wvId, directAudio]);
+  }, [playFrom]);
 
   const load = useCallback(async ids => {
     const seq = ++loadSeq.current;
-    stopAll();
-    cands.current = { ids, i: 0 };
+    const a = audioRef.current;
+    if (a) { a.pause(); a.removeAttribute('src'); a.load(); }
+    cands.current = { ids, i: 0, retried: false };
+    setDirectAudio(false);
     setTime(0);
     setDuration(0);
     setBuffering(true);
-
-    // 1. Try direct ad-free audio stream (VISIONOS InnerTube) on top candidates.
-    for (let i = 0; i < Math.min(4, ids.length); i++) {
-      if (seq !== loadSeq.current) return;
-      const stream = await window.api.ytAudio?.(ids[i]).catch(() => null);
-      if (seq !== loadSeq.current) return;
-      if (stream?.url && audioRef.current) {
-        cands.current.i = i;
-        setDirectAudio(true);
-        if (stream.duration) setDuration(stream.duration);
-        window.dispatchEvent(new CustomEvent('intermusic-loudness', { detail: stream.loudnessGain || 0 }));
-        audioRef.current.src = stream.url;
-        audioRef.current.volume = volRef.current / 100;
-        try {
-          await audioRef.current.play();
-          return;
-        } catch {
-          setDirectAudio(false);
-          audioRef.current.removeAttribute('src');
-        }
-      }
-    }
-
-    // 2. Fallback to YouTube IFrame + <webview> if direct audio failed.
+    if (await playFrom(seq, 0)) return;
     if (seq !== loadSeq.current) return;
-    const p = await ready.current;
-    if (seq !== loadSeq.current) return;
-    cands.current = { ids, i: 0 };
-    p.loadVideoById(ids[0]);
-    stallTimer.current = setTimeout(() => tryNext(p), 5000);
-  }, [stopAll, tryNext]);
+    setBuffering(false);
+    handlers.current.onFail?.();
+  }, [playFrom]);
 
   const toggle = useCallback(() => {
-    if (directAudio && audioRef.current) {
-      audioRef.current.paused ? audioRef.current.play().catch(() => {}) : audioRef.current.pause();
-      return;
-    }
-    if (wvId && wvRef.current && wvReady.current) {
-      wvRef.current.executeJavaScript(`(() => { const v = document.querySelector('video'); if (v) v.paused ? v.play() : v.pause(); })()`).catch(() => {});
-      return;
-    }
-    const p = player.current;
-    if (p) playing ? p.pauseVideo() : p.playVideo();
-  }, [playing, wvId, directAudio]);
+    const a = audioRef.current;
+    if (!a || !a.getAttribute('src')) return;
+    a.paused ? a.play().catch(() => {}) : a.pause();
+  }, []);
 
   const seek = useCallback(ratio => {
-    if (!duration) return;
+    const a = audioRef.current;
+    if (!duration || !a) return;
     const target = ratio * duration;
-    if (directAudio && audioRef.current) {
-      audioRef.current.currentTime = target;
-      setTime(target);
-      return;
-    }
-    if (wvId && wvRef.current && wvReady.current) {
-      wvRef.current.executeJavaScript(`(() => { const v = document.querySelector('video'); if (v) v.currentTime = ${target}; })()`).catch(() => {});
-      setTime(target);
-      return;
-    }
-    const p = player.current;
-    if (!p) return;
-    p.seekTo(target, true);
+    a.currentTime = target;
     setTime(target);
-  }, [duration, wvId, directAudio]);
+  }, [duration]);
 
   const setVolume = useCallback(v => {
     volRef.current = v;
     if (audioRef.current) audioRef.current.volume = v / 100;
-    if (wvId && wvRef.current && wvReady.current) {
-      wvRef.current.executeJavaScript(`(() => { const v = document.querySelector('video'); if (v) v.volume = ${v / 100}; })()`).catch(() => {});
-    }
-    player.current?.setVolume(v);
-  }, [wvId]);
+  }, []);
 
-  return { load, toggle, seek, setVolume, playing, buffering, time, duration, wvId, wvRef, directAudio };
+  return { load, toggle, seek, setVolume, playing, buffering, time, duration, directAudio };
 }

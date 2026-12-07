@@ -1,8 +1,12 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Play, FlowIcon } from './Icons';
 
 export default function Hero({ items, onPick, onFlow, flowLoading, spinning }) {
   const [cur, setCur] = useState(0);
+  // Slide shown before the current one (still fading out): its backdrop must stay rendered.
+  const lastRef = useRef(-1);
+  const prev = lastRef.current;
+  useEffect(() => { lastRef.current = cur; }, [cur]);
 
   useEffect(() => {
     if (!items.length) return;
@@ -17,7 +21,8 @@ export default function Hero({ items, onPick, onFlow, flowLoading, spinning }) {
     <section id="hero">
       {items.map((item, i) => (
         <div key={item.id} className={`hero-slide${i === cur ? ' active' : ''}`} aria-hidden={i !== cur}>
-          <div className="hero-bg" style={{ backgroundImage: `url('${item.imgUrl}')` }} />
+          {/* Only the visible slide and the one fading out keep their big blurred backdrop in memory. */}
+          {(i === cur || i === prev) && <div className="hero-bg" style={{ backgroundImage: `url('${item.imgUrl}')` }} />}
           <div className="hero-content">
             <div className={`hero-art${spinning ? ' spin' : ''}`}>
               <div className="vinyl" />

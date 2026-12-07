@@ -103,6 +103,8 @@ function registerSetupIpc(getWin) {
       const src = sourceDir();
       if (path.resolve(src).toLowerCase() === path.resolve(dir).toLowerCase()) throw new Error('Choisis un autre dossier que celui de l’installeur.');
 
+      // Electron reads app.asar as a folder: copy it as the plain file it is.
+      process.noAsar = true;
       send(3, 'Préparation…');
       await closeRunning(dir);
       const files = listFiles(src);
@@ -148,6 +150,8 @@ function registerSetupIpc(getWin) {
       return { ok: true, exePath: exe };
     } catch (err) {
       return { ok: false, error: err?.message || 'Erreur lors de l’installation.' };
+    } finally {
+      process.noAsar = false;
     }
   });
 

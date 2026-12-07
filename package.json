@@ -1,6 +1,6 @@
 {
   "name": "intermusic",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": "Lecteur de musique desktop sous Electron",
   "author": "MoonInterMusic",
   "type": "module",

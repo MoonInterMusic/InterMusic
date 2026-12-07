@@ -25,7 +25,9 @@ jobs:
         with:
           node-version: 20
           cache: npm
-      - run: npm ci
+      # Install scripts are not needed to build (electron-builder downloads Electron itself) and
+      # onnxruntime-node's one fails on Linux runners.
+      - run: npm ci --ignore-scripts
       - run: npm run build
       - run: npx electron-builder ${{ matrix.args }} --publish always
         env:

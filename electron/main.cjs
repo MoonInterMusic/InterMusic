@@ -224,10 +224,47 @@ ipcMain.handle('yt-audio', async (_, videoId) => {
   }
 });
 
-ipcMain.handle('discord-rpc', (_, payload) => {
+// Live lyrics for Discord: follow the playback clock and push the current line.
+let discordLyrics = true;
+const rpcLyrics = { key: '', lines: [], pos: 0, at: 0, timer: null };
+
+function parseLrc(lrc) {
+  const out = [];
+  for (const raw of String(lrc || '').split('\n')) {
+    const ms = [...raw.matchAll(/\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g)];
+    if (!ms.length) continue;
+    const text = raw.replace(/\[[^\]]*\]/g, '').trim();
+    for (const m of ms) out.push({ time: +m[1] * 60 + +m[2] + (m[3] ? +m[3].padEnd(3, '0') : 0) / 1000, text });
+  }
+  return out.sort((a, b) => a.time - b.time);
+}
+
+function stopRpcLyrics() {
+  clearTimeout(rpcLyrics.timer);
+  rpcLyrics.timer = null;
+  discord.setLyric('');
+}
+
+function tickRpcLyrics() {
+  clearTimeout(rpcLyrics.timer);
+  const { lines } = rpcLyrics;
+  if (!lines.length) return;
+  const t = rpcLyrics.pos + (Date.now() - rpcLyrics.at) / 1000 + 0.3;
+  let i = -1;
+  while (i + 1 < lines.length && lines[i + 1].time <= t) i++;
+  discord.setLyric(i >= 0 ? lines[i].text : '');
+  const next = lines[i + 1];
+  if (next) rpcLyrics.timer = setTimeout(tickRpcLyrics, Math.max(200, (next.time - t) * 1000 + 20));
+}
+
+ipcMain.handle('discord-rpc', async (_, payload) => {
   const t = payload?.track;
-  if (!t || !payload?.playing) return discord.clear();
-  return discord.setActivity({
+  if (!t || !payload?.playing) { stopRpcLyrics(); return discord.clear(); }
+  rpcLyrics.pos = payload.time || 0;
+  rpcLyrics.at = Date.now();
+  const key = `${t.id || ''}::${t.artist}::${t.name}`;
+  if (!payload.positionOnly) {
+    discord.setActivity({
     title: t.name,
     artist: t.artist,
     artistId: t.artistId,
@@ -236,19 +273,32 @@ ipcMain.handle('discord-rpc', (_, payload) => {
     position: payload.time || 0,
     playing: true,
   });
+  }
+  if (!discordLyrics) { stopRpcLyrics(); return; }
+  if (key !== rpcLyrics.key) {
+    rpcLyrics.key = key;
+    rpcLyrics.lines = [];
+    stopRpcLyrics();
+    const lyr = await getLyrics({ artist: t.artist, title: t.name, album: t.album, duration: payload.duration || t.duration }).catch(() => null);
+    if (rpcLyrics.key !== key) return;
+    rpcLyrics.lines = parseLrc(lyr?.synced);
+  }
+  tickRpcLyrics();
 });
 
 // Fetch synced/plain lyrics from LRCLIB (no API key required).
 const lyricsCache = new Map();
-ipcMain.handle('lyrics', async (_, { artist, title, album, duration }) => {
+ipcMain.handle('lyrics', (_, payload) => getLyrics(payload));
+async function getLyrics({ artist, title, album, duration }) {
   const cleanTitle = cleanQuery(title || '');
   const cleanArtist = cleanQuery(artist || '');
-  const key = `${cleanArtist.toLowerCase()}::${cleanTitle.toLowerCase()}`;
+  const dur = Math.round(Number(duration) || 0);
+  const key = `${cleanArtist.toLowerCase()}::${cleanTitle.toLowerCase()}::${dur}`;
   if (lyricsCache.has(key)) return lyricsCache.get(key);
 
   const params = new URLSearchParams({ artist_name: cleanArtist, track_name: cleanTitle });
   if (album) params.set('album_name', cleanQuery(album));
-  if (duration) params.set('duration', String(Math.round(duration)));
+  if (dur) params.set('duration', String(dur));
 
   let hit = null;
   try {
@@ -256,23 +306,26 @@ ipcMain.handle('lyrics', async (_, { artist, title, album, duration }) => {
     if (res.ok) hit = await res.json();
   } catch {}
 
-  if (!hit || (!hit.syncedLyrics && !hit.plainLyrics)) {
+  // No synced version for this exact edit: search and pick the synced entry whose length is closest to what's playing.
+  if (!hit || !hit.syncedLyrics) {
     try {
-      const sq = new URLSearchParams({ q: `${cleanArtist} ${cleanTitle}` });
+      const sq = new URLSearchParams({ track_name: cleanTitle, artist_name: cleanArtist });
       const res = await fetchT(`https://lrclib.net/api/search?${sq}`, { headers: { 'User-Agent': 'InterMusic/1.0' } }, 5000);
       if (res.ok) {
         const list = await res.json();
         if (Array.isArray(list) && list.length) {
-          hit = list.find(x => x.syncedLyrics) || list.find(x => x.plainLyrics) || null;
+          const gap = x => (dur && x.duration ? Math.abs(x.duration - dur) : 0);
+          const synced = list.filter(x => x.syncedLyrics).sort((a, b) => gap(a) - gap(b));
+          hit = synced[0] || hit || list.find(x => x.plainLyrics) || null;
         }
       }
     } catch {}
   }
 
-  const out = hit ? { synced: hit.syncedLyrics || '', plain: hit.plainLyrics || '', instrumental: !!hit.instrumental } : null;
+  const out = hit ? { synced: hit.syncedLyrics || '', plain: hit.plainLyrics || '', instrumental: !!hit.instrumental, duration: hit.duration || 0 } : null;
   if (out) lyricsCache.set(key, out);
   return out;
-});
+}
 
 // Import a Spotify or Deezer playlist/album from its share link (no account needed).
 const LINK = /(spotify|deezer)\.com\/(?:[\w-]+\/)*(playlist|album)\/(\w+)/;
@@ -336,6 +389,10 @@ ipcMain.on('win-action', (_, action) => {
 
 ipcMain.handle('set-settings', (_, s) => {
   if (typeof s?.miniPlayer === 'boolean') miniEnabled = s.miniPlayer;
+  if (typeof s?.discordLyrics === 'boolean') {
+    discordLyrics = s.discordLyrics;
+    if (!discordLyrics) stopRpcLyrics(); else tickRpcLyrics();
+  }
   if (typeof s?.discordClientId === 'string') discord.setClientId(s.discordClientId);
   if (!miniEnabled && miniWin && !miniWin.isDestroyed()) miniWin.hide();
 });
@@ -349,6 +406,8 @@ ipcMain.on('mini-state', (_, state) => {
   latestMiniState = state || latestMiniState;
   if (miniWin && !miniWin.isDestroyed()) miniWin.webContents.send('mini-state', latestMiniState);
 });
+
+ipcMain.handle('mini-get-state', () => latestMiniState);
 
 ipcMain.on('mini-action', (_, action) => {
   if (action === 'restore') {
@@ -367,10 +426,10 @@ function ensureMini() {
   if (miniWin && !miniWin.isDestroyed()) return miniWin;
   const wa = screen.getPrimaryDisplay().workArea;
   miniWin = new BrowserWindow({
-    width: 356,
-    height: 74,
-    x: wa.x + wa.width - 372,
-    y: wa.y + wa.height - 90,
+    width: 380,
+    height: 84,
+    x: wa.x + wa.width - 396,
+    y: wa.y + wa.height - 100,
     frame: false,
     transparent: true,
     alwaysOnTop: true,
@@ -407,7 +466,7 @@ async function createWindow() {
     frame: false,
     title: 'InterMusic', backgroundColor: '#0c0c0e', autoHideMenuBar: true,
     ...(fs.existsSync(ICON) ? { icon: ICON } : {}),
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), webviewTag: true },
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), webviewTag: true, backgroundThrottling: false },
   });
   mainWin = win;
   win.on('maximize', () => win.webContents.send('win-max', true));

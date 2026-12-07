@@ -269,9 +269,25 @@ export default function App() {
     return () => clearTimeout(t);
   }, [current?.id, yt.playing, yt.duration]);
 
+  const rpcClock = useRef({ t: 0, at: 0 });
   useEffect(() => {
-    window.api?.sendMiniState?.({ track: current, playing: yt.playing, liked: currentLiked });
-  }, [current?.id, yt.playing, currentLiked]);
+    if (!current || !yt.playing) return;
+    const c = rpcClock.current;
+    const expected = c.t + (Date.now() - c.at) / 1000;
+    const drift = Math.abs(yt.time - expected);
+    if (c.at && drift < 1.5 && Date.now() - c.at < 10000) return;
+    rpcClock.current = { t: yt.time, at: Date.now() };
+    if (!c.at) return;
+    window.api?.discordRpc?.({ track: current, playing: true, time: yt.time, duration: yt.duration || current?.duration || 0, positionOnly: true }).catch(() => {});
+  }, [yt.time]);
+  useEffect(() => { rpcClock.current = { t: yt.time, at: Date.now() }; }, [current?.id, yt.playing]);
+
+  useEffect(() => {
+    window.api?.sendMiniState?.({
+      track: current, playing: yt.playing, liked: currentLiked,
+      time: yt.time, duration: yt.duration || current?.duration || 0, at: Date.now(),
+    });
+  }, [current?.id, yt.playing, currentLiked, yt.duration, Math.floor(yt.time / 3)]);
 
   const [winMax, setWinMax] = useState(false);
   const hasTb = !!window.api?.winAction;

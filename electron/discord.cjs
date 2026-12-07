@@ -12,6 +12,11 @@ let retryTimer = null;
 let rxBuf = Buffer.alloc(0);
 let noTypeFallback = false;
 let seq = 0;
+let lyricLine = '';
+let lastSent = 0;
+let lyricTimer = null;
+// Discord accepts ~5 activity updates per 20 s.
+const MIN_GAP = 4100;
 const artistCache = new Map();
 
 const pad2 = (s, fallback = 'InterMusic') => {
@@ -49,8 +54,16 @@ function scheduleRetry() {
   }, 15000);
 }
 
+function withLyric(act) {
+  if (!act || !lyricLine) return act;
+  return { ...act, assets: { ...act.assets, large_text: pad2(`♪ ${lyricLine}`) } };
+}
+
 function sendActivity(act) {
   if (!sock || !ready) return;
+  act = withLyric(act);
+  lastSent = Date.now();
+  if (lyricTimer) { clearTimeout(lyricTimer); lyricTimer = null; }
   const payload = noTypeFallback && act?.type ? { ...act } : act;
   if (noTypeFallback && payload) delete payload.type;
   try {
@@ -170,8 +183,21 @@ async function setActivity({ title, artist, artistId, cover, duration, position,
   sendActivity(act);
 }
 
+// Live lyric shown on the third line; throttled so the newest line wins.
+function setLyric(text) {
+  const next = String(text || '').trim();
+  if (next === lyricLine) return;
+  lyricLine = next;
+  if (!ready || !pending || lyricTimer) return;
+  const wait = MIN_GAP - (Date.now() - lastSent);
+  if (wait <= 0) sendActivity(pending);
+  else lyricTimer = setTimeout(() => { lyricTimer = null; if (ready && pending) sendActivity(pending); }, wait);
+}
+
 function clear() {
   ++seq;
+  lyricLine = '';
+  if (lyricTimer) { clearTimeout(lyricTimer); lyricTimer = null; }
   pending = null;
   if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
   if (ready) sendActivity(null);
@@ -190,4 +216,4 @@ function setClientId(id) {
   if (pending) connect(0);
 }
 
-module.exports = { setActivity, clear, setClientId };
+module.exports = { setActivity, clear, setClientId, setLyric };

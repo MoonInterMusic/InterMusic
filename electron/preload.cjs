@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('api', {
   setSettings: s => ipcRenderer.invoke('set-settings', s),
   clearYtCache: () => ipcRenderer.invoke('clear-yt-cache'),
   sendMiniState: state => ipcRenderer.send('mini-state', state),
+  getMiniState: () => ipcRenderer.invoke('mini-get-state'),
   sendMiniAction: action => ipcRenderer.send('mini-action', action),
   winAction: action => ipcRenderer.send('win-action', action),
   onWinMax: cb => {

@@ -24,7 +24,11 @@ export default function LyricsView({ open, track, yt, onClose, onArtist }) {
   const [loading, setLoading] = useState(false);
   const [discFront, setDiscFront] = useState(false);
   const [swapped, setSwapped] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [now, setNow] = useState(0);
+  const clockRef = useRef({ t: 0, at: 0 });
   const settings = useSettings();
+  const playDur = Math.round(yt.duration || 0);
   const activeRef = useRef(null);
   const scrollRef = useRef(null);
   const discRotRef = useRef(null);
@@ -36,12 +40,28 @@ export default function LyricsView({ open, track, yt, onClose, onArtist }) {
     let cancelled = false;
     setLoading(true);
     setData(null);
-    fetchLyrics(track)
+    setOffset(0);
+    fetchLyrics({ ...track, duration: playDur || track.duration })
       .then(res => { if (!cancelled) setData(res); })
       .catch(() => { if (!cancelled) setData(null); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [open, track?.id, track?.name, track?.artist]);
+  }, [open, track?.id, track?.name, track?.artist, playDur]);
+
+  // Player reports time every ~250-400 ms: extrapolate between reports so lines switch on time.
+  useEffect(() => {
+    clockRef.current = { t: yt.time, at: performance.now() };
+    setNow(yt.time);
+  }, [yt.time]);
+  useEffect(() => {
+    if (!open || !yt.playing) return;
+    const id = setInterval(() => {
+      const c = clockRef.current;
+      setNow(c.t + Math.min(1, (performance.now() - c.at) / 1000));
+    }, 80);
+    return () => clearInterval(id);
+  }, [open, yt.playing]);
+  const t = now + 0.25 + offset;
 
   useEffect(() => {
     if (!open) return;
@@ -87,14 +107,13 @@ export default function LyricsView({ open, track, yt, onClose, onArtist }) {
 
   const activeIdx = useMemo(() => {
     if (!synced.length) return -1;
-    const t = yt.time + 0.25;
     let idx = -1;
     for (let i = 0; i < synced.length; i++) {
       if (synced[i].time <= t) idx = i;
       else break;
     }
     return idx;
-  }, [synced, yt.time]);
+  }, [synced, t]);
 
   useEffect(() => {
     if (!open || activeIdx < 0 || !activeRef.current) return;
@@ -133,6 +152,15 @@ export default function LyricsView({ open, track, yt, onClose, onArtist }) {
               Polaris Mono
             </button>
           </div>
+          {synced.length > 0 && (
+            <div className="lv-anim-switch" role="group" aria-label="Décalage des paroles">
+              <button type="button" className="lv-anim-btn" title="Paroles plus tôt" onClick={() => setOffset(o => +(o + 0.25).toFixed(2))}>−</button>
+              <button type="button" className="lv-anim-btn" title="Réinitialiser le décalage" onClick={() => setOffset(0)}>
+                {offset > 0 ? '+' : ''}{offset.toFixed(2)} s
+              </button>
+              <button type="button" className="lv-anim-btn" title="Paroles plus tard" onClick={() => setOffset(o => +(o - 0.25).toFixed(2))}>+</button>
+            </div>
+          )}
           <div className="lv-badge">
             {yt.playing && <span className="lv-dot" aria-hidden="true" />}
             {synced.length > 0 ? 'Paroles synchronisées' : plainLines.length > 0 ? 'Paroles non synchronisées' : 'Paroles'}
@@ -185,7 +213,7 @@ export default function LyricsView({ open, track, yt, onClose, onArtist }) {
                 if (i === activeIdx) {
                   const nextTime = synced[i + 1]?.time ?? (totalDur > line.time ? totalDur : line.time + 4);
                   const dur = Math.max(0.6, nextTime - line.time);
-                  const prog = Math.max(0, Math.min(1, (yt.time + 0.25 - line.time) / dur));
+                  const prog = Math.max(0, Math.min(1, (t - line.time) / dur));
                   if (anim === 'polaris') {
                     const chars = [...line.text];
                     const litCount = Math.max(1, Math.round(chars.length * Math.min(1, prog * 1.08)));

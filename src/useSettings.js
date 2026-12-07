@@ -18,6 +18,7 @@ const DEFAULTS = {
   vivid: false,
   lyricsAnim: 'classic',
   miniPlayer: true,
+  discordLyrics: true,
   scrubSound: true,
   bassShake: true,
   bassPower: 100,
@@ -78,7 +79,7 @@ function apply(s) {
     st.setProperty('--by', '0px');
   }
   window.dispatchEvent(new CustomEvent('intermusic-eq', { detail: { eq: s.eq, enabled: s.eqEnabled !== false } }));
-  window.api?.setSettings?.({ miniPlayer: s.miniPlayer }).catch?.(() => {});
+  window.api?.setSettings?.({ miniPlayer: s.miniPlayer, discordLyrics: s.discordLyrics !== false }).catch?.(() => {});
 }
 apply(state);
 

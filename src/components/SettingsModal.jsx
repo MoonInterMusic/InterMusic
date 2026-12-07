@@ -148,6 +148,18 @@ export default function SettingsModal({ onClose, onCleared }) {
 
         <label className="st-row st-check">
           <div>
+            <div className="st-label">Paroles en direct sur Discord</div>
+            <div className="st-sub">Affiche la ligne en cours dans ton statut Discord</div>
+          </div>
+          <input
+            type="checkbox"
+            checked={s.discordLyrics !== false}
+            onChange={e => updateSettings({ discordLyrics: e.target.checked })}
+          />
+        </label>
+
+        <label className="st-row st-check">
+          <div>
             <div className="st-label">Son de platine au scrub</div>
             <div className="st-sub">Effet vinyle en faisant glisser la barre</div>
           </div>

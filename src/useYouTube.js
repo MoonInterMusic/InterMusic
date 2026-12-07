@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { getSettings } from './useSettings';
+import { FREQS, Q, bandType, normalizeEq } from './eq';
 
 let apiPromise;
 function loadApi() {
@@ -81,6 +82,8 @@ export default function useYouTube(containerRef, { onEnded, onFail }) {
     let analyser = null;
     let actx = null;
     let filters = [];
+    let preGain = null;
+    let trackGain = 0; // dB from YouTube loudness metadata, used when normalization is on
     let bins = null;
     let rafId = 0;
     let avgBass = 0;
@@ -96,45 +99,62 @@ export default function useYouTube(containerRef, { onEnded, onFail }) {
       document.documentElement.style.setProperty('--by', '0px');
     };
 
-    const applyEq = detail => {
+    // Chain: source → pre-gain (preamp + loudness normalization) → 10 biquads → limiter → analyser → out.
+    const applyEq = (detail = {}) => {
       if (!actx || !filters.length) return;
-      const enabled = detail?.enabled !== false;
-      const vals = Array.isArray(detail?.eq) ? detail.eq : Array.isArray(detail) ? detail : [0, 0, 0, 0, 0];
-      filters.forEach((f, i) => f.gain.setTargetAtTime(enabled ? (Number(vals[i]) || 0) : 0, actx.currentTime, 0.02));
+      const st = getSettings();
+      const enabled = (detail.enabled ?? st.eqEnabled) !== false;
+      const vals = normalizeEq(detail.eq ?? st.eq);
+      const preamp = enabled ? Number(detail.preamp ?? st.eqPreamp) || 0 : 0;
+      const norm = (detail.normalize ?? st.normalize) ? Math.max(-12, Math.min(6, trackGain)) : 0;
+      const t = actx.currentTime;
+      filters.forEach((f, i) => f.gain.setTargetAtTime(enabled ? vals[i] : 0, t, 0.03));
+      preGain.gain.setTargetAtTime(10 ** ((preamp + norm) / 20), t, 0.05);
     };
 
     const onEq = e => applyEq(e.detail);
+    const onLoudness = e => { trackGain = Number(e.detail) || 0; applyEq(); };
     window.addEventListener('intermusic-eq', onEq);
+    window.addEventListener('intermusic-loudness', onLoudness);
 
     const ensureAnalyser = () => {
       if (analyser || !window.api) return;
       try {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return;
-        actx = new AC();
+        // 48 kHz matches the Opus stream: no resampling before the filters.
+        try { actx = new AC({ latencyHint: 'playback', sampleRate: 48000 }); } catch { actx = new AC({ latencyHint: 'playback' }); }
         const src = actx.createMediaElementSource(a);
-        const freqs = [60, 230, 910, 3600, 14000];
-        const st = getSettings();
-        const eq = st.eq || [0, 0, 0, 0, 0];
-        const on = st.eqEnabled !== false;
-        filters = freqs.map((freq, i) => {
+        preGain = actx.createGain();
+        filters = FREQS.map((freq, i) => {
           const f = actx.createBiquadFilter();
-          f.type = i === 0 ? 'lowshelf' : i === freqs.length - 1 ? 'highshelf' : 'peaking';
+          f.type = bandType(i);
           f.frequency.value = freq;
-          f.Q.value = 1;
-          f.gain.value = on ? (Number(eq[i]) || 0) : 0;
+          f.Q.value = Q;
+          f.gain.value = 0;
           return f;
         });
+        // Brick-wall style limiter: EQ boosts and preamp can no longer clip.
+        const limiter = actx.createDynamicsCompressor();
+        limiter.threshold.value = -1;
+        limiter.knee.value = 0;
+        limiter.ratio.value = 20;
+        limiter.attack.value = 0.002;
+        limiter.release.value = 0.12;
         analyser = actx.createAnalyser();
         analyser.fftSize = 1024;
         analyser.minDecibels = -62;
         analyser.maxDecibels = -12;
         analyser.smoothingTimeConstant = 0.55;
         let node = src;
+        node.connect(preGain); node = preGain;
         for (const f of filters) { node.connect(f); node = f; }
-        node.connect(analyser);
+        node.connect(limiter);
+        limiter.connect(analyser);
         analyser.connect(actx.destination);
         bins = new Uint8Array(analyser.frequencyBinCount);
+        window.__imAnalyser = analyser;
+        applyEq();
       } catch {}
     };
 
@@ -195,6 +215,8 @@ export default function useYouTube(containerRef, { onEnded, onFail }) {
     a.addEventListener('error', onErr);
     return () => {
       window.removeEventListener('intermusic-eq', onEq);
+      window.removeEventListener('intermusic-loudness', onLoudness);
+      if (window.__imAnalyser === analyser) window.__imAnalyser = null;
       if (rafId) cancelAnimationFrame(rafId);
       resetShake();
       try { actx?.close(); } catch {}
@@ -316,6 +338,7 @@ export default function useYouTube(containerRef, { onEnded, onFail }) {
         cands.current.i = i;
         setDirectAudio(true);
         if (stream.duration) setDuration(stream.duration);
+        window.dispatchEvent(new CustomEvent('intermusic-loudness', { detail: stream.loudnessGain || 0 }));
         audioRef.current.src = stream.url;
         audioRef.current.volume = volRef.current / 100;
         try {

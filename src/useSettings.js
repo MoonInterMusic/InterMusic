@@ -24,7 +24,9 @@ const DEFAULTS = {
   bassPower: 100,
   reduceMotion: false,
   eqEnabled: true,
-  eq: [0, 0, 0, 0, 0],
+  eq: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  eqPreamp: 0,
+  normalize: false,
 };
 
 function isLightHex(hex) {
@@ -78,7 +80,7 @@ function apply(s) {
     st.setProperty('--bx', '0px');
     st.setProperty('--by', '0px');
   }
-  window.dispatchEvent(new CustomEvent('intermusic-eq', { detail: { eq: s.eq, enabled: s.eqEnabled !== false } }));
+  window.dispatchEvent(new CustomEvent('intermusic-eq', { detail: { eq: s.eq, enabled: s.eqEnabled !== false, preamp: s.eqPreamp || 0, normalize: !!s.normalize } }));
   window.api?.setSettings?.({ miniPlayer: s.miniPlayer, discordLyrics: s.discordLyrics !== false }).catch?.(() => {});
 }
 apply(state);

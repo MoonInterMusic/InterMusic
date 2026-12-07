@@ -211,14 +211,29 @@ ipcMain.handle('yt-audio', async (_, videoId) => {
     if (!res.ok) return null;
     const j = await res.json();
     if (j.playabilityStatus?.status !== 'OK') return null;
+    // Best audio first: Opus 48 kHz (itag 251) beats AAC 128k at the same bitrate; skip
+    // dynamic-range-compressed (DRC) variants, then highest bitrate wins.
+    const score = f => (f.mimeType.includes('opus') ? 1e7 : 0) + (f.isDrc || /drc/i.test(f.xtags || '') ? -2e7 : 0) + (f.averageBitrate || f.bitrate || 0);
     const formats = (j.streamingData?.adaptiveFormats || [])
       .filter(f => f.mimeType?.startsWith('audio/') && f.url)
-      .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-    const best = formats.find(f => f.mimeType.includes('mp4a')) || formats[0];
-    if (!best) return null;
-    const probe = await fetchT(best.url, { method: 'HEAD' }, 4000);
-    if (!probe.ok) return null;
-    return { url: best.url, mimeType: best.mimeType, duration: Number(j.videoDetails?.lengthSeconds || 0) };
+      .sort((a, b) => score(b) - score(a));
+    const ac = j.playerConfig?.audioConfig || {};
+    const loud = Number(ac.trackAbsoluteLoudnessLkfs ?? ac.perceptualLoudnessDb);
+    const target = Number(ac.loudnessTargetLkfs) || -14;
+    for (const best of formats.slice(0, 3)) {
+      const probe = await fetchT(best.url, { method: 'HEAD' }, 4000).catch(() => null);
+      if (!probe?.ok) continue;
+      return {
+        url: best.url,
+        mimeType: best.mimeType,
+        bitrate: best.averageBitrate || best.bitrate || 0,
+        sampleRate: Number(best.audioSampleRate) || 0,
+        // dB to apply to reach YouTube's loudness target (negative = track is louder than target).
+        loudnessGain: Number.isFinite(loud) ? target - loud : 0,
+        duration: Number(j.videoDetails?.lengthSeconds || 0),
+      };
+    }
+    return null;
   } catch {
     return null;
   }

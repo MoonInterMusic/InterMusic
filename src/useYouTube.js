@@ -8,6 +8,7 @@ export default function useYouTube({ onEnded, onFail }) {
   const cands = useRef({ ids: [], i: 0, retried: false });
   const loadSeq = useRef(0);
   const volRef = useRef(80);
+  const latRef = useRef(0); // seconds between the audio clock and what the speakers play
   const handlers = useRef({});
   handlers.current = { onEnded, onFail };
 
@@ -93,7 +94,8 @@ export default function useYouTube({ onEnded, onFail }) {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return;
         // 48 kHz matches the Opus stream: no resampling before the filters.
-        try { actx = new AC({ latencyHint: 'playback', sampleRate: 48000 }); } catch { actx = new AC({ latencyHint: 'playback' }); }
+        try { actx = new AC({ latencyHint: 'balanced', sampleRate: 48000 }); } catch { actx = new AC({ latencyHint: 'balanced' }); }
+        latRef.current = (actx.outputLatency || 0) + (actx.baseLatency || 0);
         const src = actx.createMediaElementSource(a);
         preGain = actx.createGain();
         filters = FREQS.map((freq, i) => {
@@ -256,5 +258,11 @@ export default function useYouTube({ onEnded, onFail }) {
     if (audioRef.current) audioRef.current.volume = v / 100;
   }, []);
 
-  return { load, toggle, seek, setVolume, playing, buffering, time, duration, directAudio };
+  // Precise position of what is heard right now (read per frame, minus the output latency).
+  const getTime = useCallback(() => {
+    const a = audioRef.current;
+    return a ? Math.max(0, (a.currentTime || 0) - latRef.current) : 0;
+  }, []);
+
+  return { load, toggle, seek, setVolume, getTime, playing, buffering, time, duration, directAudio };
 }

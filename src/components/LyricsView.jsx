@@ -40,7 +40,7 @@ export default function LyricsView({ open, track, yt, onClose, onArtist }) {
     let cancelled = false;
     setLoading(true);
     setData(null);
-    setOffset(0);
+    setOffset(Number(localStorage.getItem('intermusic-lyrics-offset:' + track.id)) || 0);
     fetchLyrics({ ...track, duration: playDur || track.duration })
       .then(res => { if (!cancelled) setData(res); })
       .catch(() => { if (!cancelled) setData(null); })
@@ -49,19 +49,29 @@ export default function LyricsView({ open, track, yt, onClose, onArtist }) {
   }, [open, track?.id, track?.name, track?.artist, playDur]);
 
   // Player reports time every ~250-400 ms: extrapolate between reports so lines switch on time.
+  // Clock read straight from the audio element every frame (no 250 ms timeupdate steps),
+  // re-rendering ~30 times a second at most.
   useEffect(() => {
-    clockRef.current = { t: yt.time, at: performance.now() };
-    setNow(yt.time);
-  }, [yt.time]);
-  useEffect(() => {
+    setNow(yt.getTime ? yt.getTime() : yt.time);
     if (!open || !yt.playing) return;
-    const id = setInterval(() => {
-      const c = clockRef.current;
-      setNow(c.t + Math.min(1, (performance.now() - c.at) / 1000));
-    }, 80);
-    return () => clearInterval(id);
-  }, [open, yt.playing]);
-  const t = now + 0.25 + offset;
+    let raf = 0, last = 0;
+    const tick = ts => {
+      if (ts - last > 33) { last = ts; setNow(yt.getTime ? yt.getTime() : yt.time); }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [open, yt.playing, yt.playing ? 0 : yt.time]);
+  const t = now + 0.1 + offset;
+  // The manual offset is remembered per track.
+  const offsetFor = useRef(null);
+  useEffect(() => {
+    if (!track?.id) return;
+    // First run for a new track: its saved offset is being loaded, nothing to save yet.
+    if (offsetFor.current !== track.id) { offsetFor.current = track.id; return; }
+    const k = 'intermusic-lyrics-offset:' + track.id;
+    if (offset) localStorage.setItem(k, String(offset)); else localStorage.removeItem(k);
+  }, [offset, track?.id]);
 
   useEffect(() => {
     if (!open) return;

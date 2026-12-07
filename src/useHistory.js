@@ -5,15 +5,17 @@ const KEY = 'intermusic-history';
 const MAX = 400;
 const subs = new Set();
 let plays = [];
-try {
-  const raw = JSON.parse(localStorage.getItem(KEY));
-  if (Array.isArray(raw)) plays = raw;
-} catch {}
-
 const slim = t => ({
-  id: t.id, name: t.name, artist: t.artist, artistId: t.artistId || '',
+  // Imported playlists can carry numeric ids: always store text.
+  id: String(t.id), name: String(t.name || ''), artist: String(t.artist || ''), artistId: t.artistId ? String(t.artistId) : '',
   imgUrl: t.imgUrl || '', album: t.album || '', duration: t.duration || 0,
 });
+
+try {
+  const raw = JSON.parse(localStorage.getItem(KEY));
+  // Normalise older entries (numeric ids from imported playlists made the home page crash).
+  if (Array.isArray(raw)) plays = raw.filter(p => p?.t?.id && p.t.artist).map(p => ({ t: slim(p.t), at: Number(p.at) || 0 }));
+} catch {}
 
 let saveTimer = null;
 const save = () => {
@@ -26,7 +28,7 @@ const save = () => {
 export function recordPlay(track) {
   if (!track?.id || !track.artist) return;
   const last = plays[0];
-  if (last && last.t.id === track.id && Date.now() - last.at < 60_000) return;
+  if (last && last.t.id === String(track.id) && Date.now() - last.at < 60_000) return;
   plays = [{ t: slim(track), at: Date.now() }, ...plays].slice(0, MAX);
   save();
 }
@@ -58,11 +60,11 @@ export function topArtists(list, n = 6) {
   const HALF = 14 * 86400_000;
   const map = new Map();
   for (const p of list) {
-    const k = (p.t.artistId || p.t.artist).toLowerCase();
+    const k = String(p.t.artistId || p.t.artist || '').toLowerCase();
     const w = 0.5 ** ((now - p.at) / HALF);
-    const cur = map.get(k) || { id: p.t.artistId, name: p.t.artist, imgUrl: p.t.imgUrl, score: 0, tracks: [] };
+    const cur = map.get(k) || { id: p.t.artistId ? String(p.t.artistId) : '', name: String(p.t.artist || ''), imgUrl: p.t.imgUrl, score: 0, tracks: [] };
     cur.score += w;
-    if (!cur.id && p.t.artistId) cur.id = p.t.artistId;
+    if (!cur.id && p.t.artistId) cur.id = String(p.t.artistId);
     if (cur.tracks.length < 8 && !cur.tracks.some(x => x.id === p.t.id)) cur.tracks.push(p.t);
     map.set(k, cur);
   }

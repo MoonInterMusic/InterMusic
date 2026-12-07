@@ -60,7 +60,7 @@ export function cachedMixes(history) {
 export async function buildMixes(history) {
   const tops = topArtists(history, 5);
   if (!tops.length) return [];
-  const known = new Set(topArtists(history, 200).map(a => a.name.toLowerCase()));
+  const known = new Set(topArtists(history, 200).map(a => String(a.name || '').toLowerCase()));
   const ids = await Promise.all(tops.map(artistId));
   const rel = await Promise.all(ids.map(id => (id ? relatedOf(id) : [])));
 

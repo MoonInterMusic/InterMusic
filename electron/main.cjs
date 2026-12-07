@@ -1,13 +1,17 @@
 // InterMusic desktop: Deezer metadata + YouTube video search over IPC.
 const { app, BrowserWindow, ipcMain, shell, session, screen, dialog } = require('electron');
-const { registerSetupIpc } = require('./setup.cjs');
+const { registerSetupIpc, runUninstall } = require('./setup.cjs');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const discord = require('./discord.cjs');
 const shazam = require('./shazam.cjs');
-const EXE_NAME = path.basename(process.env.APPIMAGE || process.execPath).toLowerCase();
-const IS_SETUP = process.argv.includes('--setup') || process.env.INTERMUSIC_SETUP === '1' || EXE_NAME.includes('setup');
+// The Windows release is a portable exe named InterMusic-Setup-x.y.z.exe: started under that name it is the installer.
+const EXE_NAME = path.basename(process.env.PORTABLE_EXECUTABLE_FILE || process.env.APPIMAGE || process.execPath).toLowerCase();
+const IS_UNINSTALL = process.argv.includes('--uninstall');
+const IS_SETUP = !IS_UNINSTALL && (process.argv.includes('--setup') || process.env.INTERMUSIC_SETUP === '1' || EXE_NAME.includes('setup'));
+// The installer must not share (and lock) the profile of an InterMusic that may be running.
+if (IS_SETUP) app.setPath('userData', path.join(app.getPath('temp'), 'InterMusic-Setup'));
 
 // Fixed port: the YouTube embed needs an http origin, and localStorage ("Ma liste") is tied to it.
 const PORT = 47831;
@@ -494,8 +498,8 @@ const ICON = path.join(__dirname, '..', 'build', 'icon.png');
 async function createWindow() {
   if (IS_SETUP) {
     const win = new BrowserWindow({
-      width: 540, height: 430, resizable: false, frame: false,
-      title: 'InterMusic Setup', backgroundColor: '#0c0c0e',
+      width: 880, height: 560, resizable: false, maximizable: false, frame: false,
+      title: 'Installer InterMusic', backgroundColor: '#0c0c0e',
       ...(fs.existsSync(ICON) ? { icon: ICON } : {}),
       webPreferences: { preload: path.join(__dirname, 'preload.cjs') },
     });
@@ -539,7 +543,9 @@ async function createWindow() {
   });
 }
 
-if (!IS_SETUP && !app.requestSingleInstanceLock()) app.quit();
+if (IS_UNINSTALL) {
+  app.whenReady().then(() => runUninstall({ quiet: process.argv.includes('--quiet') }));
+} else if (!IS_SETUP && !app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => {
     const w = BrowserWindow.getAllWindows()[0];

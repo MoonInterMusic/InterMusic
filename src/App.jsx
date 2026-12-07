@@ -44,7 +44,7 @@ function shuffleUnique(list, excludeKeys = new Set()) {
 async function fetchRelatedTracks(seedTracks, excludeKeys) {
   const byArtist = new Map();
   for (const t of shuffleUnique(seedTracks)) {
-    const k = (t.artistId || t.artist || '').toLowerCase();
+    const k = String(t.artistId || t.artist || '').toLowerCase();
     if (k && !byArtist.has(k)) byArtist.set(k, t);
     if (byArtist.size >= 3) break;
   }

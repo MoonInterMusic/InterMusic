@@ -18,6 +18,7 @@ import ImportModal from './components/ImportModal';
 import SettingsModal from './components/SettingsModal';
 import PlaylistPicker from './components/PlaylistPicker';
 import EqualizerModal from './components/EqualizerModal';
+import { LibraryView, PlaylistView } from './components/Library';
 import SearchModal from './components/SearchModal';
 import { Play, Shuffle } from './components/Icons';
 
@@ -358,48 +359,21 @@ export default function App() {
         <ArtistProfile artist={profile} onClose={closeArtist} onPlay={playAt} onAlbum={playAlbum}
           onArtist={openArtist} currentId={current?.id} playing={yt.playing} />
       ) : view === 'liste' && openPl ? (
-      <main key={openPl.id} className="view">
-        <header className="pl-head">
-          <img className="pl-cover" src={openPl.imgUrl} alt="" />
-          <div className="pl-meta">
-            <span className="section-kicker">Playlist {openPl.source}</span>
-            <h1 className="pl-title">{openPl.name}</h1>
-            <span className="pl-count">{openPl.tracks.length} titres</span>
-            <div className="pl-actions">
-              <button className="btn primary" onClick={() => startPlaylist(openPl.tracks, false)} disabled={!openPl.tracks.length}><Play size={16} /> Écouter</button>
-              <button className="btn ghost" onClick={() => startPlaylist(openPl.tracks, true)} disabled={!openPl.tracks.length}><Shuffle size={15} /> Lecture aléatoire</button>
-              <button className="btn ghost" onClick={() => setOpenPlId(null)}>Retour</button>
-              <button className="btn ghost danger" onClick={() => { toggle('playlist', openPl); setOpenPlId(null); showToast('Playlist supprimée'); }}>Supprimer</button>
-            </div>
-          </div>
-        </header>
-        <TrackList tracks={openPl.tracks} currentId={current?.id} playing={yt.playing}
-          onPick={i => { autoThemeRef.current = { tracks: openPl.tracks }; playAt(openPl.tracks, i); }}
+        <PlaylistView pl={openPl} current={current} playing={yt.playing}
+          onBack={() => setOpenPlId(null)}
+          onPlay={shuffled => startPlaylist(openPl.tracks, shuffled)}
+          onPickTrack={i => { autoThemeRef.current = { tracks: openPl.tracks }; playAt(openPl.tracks, i); }}
           onReorder={(from, to) => reorderPlaylist(openPl.id, from, to)}
-          onRemove={i => { removeFromPlaylist(openPl.id, i); showToast('Titre retiré de la playlist'); }} />
-      </main>
+          onRemoveTrack={i => { removeFromPlaylist(openPl.id, i); showToast('Titre retiré de la playlist'); }}
+          onDelete={() => { toggle('playlist', openPl); setOpenPlId(null); showToast('Playlist supprimée'); }} />
       ) : view === 'liste' ? (
-      <main className="view">
-        <Section id="liste" kicker="Sauvegardé sur cet appareil" title="Ma liste">
-          <button className="btn primary import-btn" onClick={() => setImporting(true)}>+ Importer une playlist</button>
-          {liked.playlist.length > 0 && <>
-            <h3 className="sub-title">Playlists</h3>
-            <Carousel kind={null} onPick={pl => setOpenPlId(pl.id)}
-              items={liked.playlist.map(p => ({ ...p, artist: `${p.source} · ${p.tracks.length} titres` }))} />
-          </>}
-          {liked.album.length > 0 && <><h3 className="sub-title">Albums</h3><Carousel items={liked.album} onPick={playAlbum} /></>}
-          {liked.track.length > 0 && <>
-            <div className="sub-head">
-              <h3 className="sub-title">Titres</h3>
-              <button className="btn ghost" onClick={() => startPlaylist(liked.track, true)}><Shuffle size={15} /> Lecture aléatoire</button>
-            </div>
-            <TrackList tracks={liked.track} currentId={current?.id} playing={yt.playing}
-              onPick={i => startPlaylist(liked.track.slice(i).concat(liked.track.slice(0, i)), false)}
-              onReorder={reorderTracks} /></>}
-          {!liked.album.length && !liked.track.length && !liked.playlist.length &&
-            <p className="empty">Clique sur ♥ pour ajouter des titres ou des albums, ou importe une playlist.</p>}
-        </Section>
-      </main>
+        <LibraryView liked={liked} current={current} playing={yt.playing}
+          onOpenPlaylist={id => { setOpenPlId(id); window.scrollTo({ top: 0 }); }}
+          onPlayAlbum={playAlbum}
+          onPlayTracks={(list, shuffled) => startPlaylist(list, shuffled)}
+          onReorderTracks={reorderTracks}
+          onToggleAlbum={a => toggle('album', a)}
+          onImport={() => setImporting(true)} />
       ) : (<>
       <Home currentId={current?.id} playing={yt.playing} onFlow={startFlow} flowLoading={flowLoading}
         onPlayTrack={(list, i) => { autoThemeRef.current = { tracks: list }; playAt(list, i); }}

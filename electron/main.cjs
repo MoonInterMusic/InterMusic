@@ -245,13 +245,26 @@ function stopRpcLyrics() {
   discord.setLyric('');
 }
 
+// Discord takes ~1 s to show an update: aim slightly ahead.
+const RPC_LEAD = 1.0;
+const rpcLyricIndex = () => {
+  const { lines } = rpcLyrics;
+  const t = rpcLyrics.pos + (Date.now() - rpcLyrics.at) / 1000 + RPC_LEAD;
+  let i = -1;
+  while (i + 1 < lines.length && lines[i + 1].time <= t) i++;
+  return { i, t };
+};
+discord.setLyricSource(() => {
+  if (!discordLyrics || !rpcLyrics.lines.length) return '';
+  const { i } = rpcLyricIndex();
+  return i >= 0 ? rpcLyrics.lines[i].text : '';
+});
+
 function tickRpcLyrics() {
   clearTimeout(rpcLyrics.timer);
   const { lines } = rpcLyrics;
   if (!lines.length) return;
-  const t = rpcLyrics.pos + (Date.now() - rpcLyrics.at) / 1000 + 0.3;
-  let i = -1;
-  while (i + 1 < lines.length && lines[i + 1].time <= t) i++;
+  const { i, t } = rpcLyricIndex();
   discord.setLyric(i >= 0 ? lines[i].text : '');
   const next = lines[i + 1];
   if (next) rpcLyrics.timer = setTimeout(tickRpcLyrics, Math.max(200, (next.time - t) * 1000 + 20));

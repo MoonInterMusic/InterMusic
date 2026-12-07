@@ -15,8 +15,9 @@ let seq = 0;
 let lyricLine = '';
 let lastSent = 0;
 let lyricTimer = null;
-// Discord accepts ~5 activity updates per 20 s.
-const MIN_GAP = 4100;
+let lyricSource = null;
+// Discord accepts ~5 activity updates per 20 s: keep a small margin.
+const MIN_GAP = 4300;
 const artistCache = new Map();
 
 const pad2 = (s, fallback = 'InterMusic') => {
@@ -55,6 +56,8 @@ function scheduleRetry() {
 }
 
 function withLyric(act) {
+  // Read the line at send time: a throttled update must not carry a line that is already over.
+  if (lyricSource) lyricLine = String(lyricSource() || '').trim();
   if (!act || !lyricLine) return act;
   return { ...act, assets: { ...act.assets, large_text: pad2(`♪ ${lyricLine}`) } };
 }
@@ -194,6 +197,10 @@ function setLyric(text) {
   else lyricTimer = setTimeout(() => { lyricTimer = null; if (ready && pending) sendActivity(pending); }, wait);
 }
 
+function setLyricSource(fn) {
+  lyricSource = typeof fn === 'function' ? fn : null;
+}
+
 function clear() {
   ++seq;
   lyricLine = '';
@@ -216,4 +223,4 @@ function setClientId(id) {
   if (pending) connect(0);
 }
 
-module.exports = { setActivity, clear, setClientId, setLyric };
+module.exports = { setActivity, clear, setClientId, setLyric, setLyricSource };

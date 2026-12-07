@@ -5,6 +5,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const discord = require('./discord.cjs');
+const shazam = require('./shazam.cjs');
 const EXE_NAME = path.basename(process.env.APPIMAGE || process.execPath).toLowerCase();
 const IS_SETUP = process.argv.includes('--setup') || process.env.INTERMUSIC_SETUP === '1' || EXE_NAME.includes('setup');
 
@@ -312,6 +313,21 @@ ipcMain.handle('discord-rpc', async (_, payload) => {
     rpcLyrics.lines = parseLrc(lyr?.synced);
   }
   tickRpcLyrics();
+});
+
+// Song recognition from the microphone: 16 kHz mono PCM (Int16) -> Shazam match.
+ipcMain.handle('recognize', async (_, pcm) => {
+  try { return await shazam.recognize(new Int16Array(pcm), fetchT); } catch (e) { return { match: null, reason: String(e?.message || e) }; }
+});
+
+// Sung lyrics -> candidate songs: YouTube finds a song from a few words of its lyrics (lyric videos).
+ipcMain.handle('lyrics-search', async (_, text) => {
+  const q = String(text || '').trim();
+  if (q.length < 6) return [];
+  try {
+    const vids = await innertubeVideos(`${q} paroles`);
+    return vids.slice(0, 8).map(v => ({ title: v.title, author: v.author }));
+  } catch { return []; }
 });
 
 // Fetch synced/plain lyrics from LRCLIB (no API key required).

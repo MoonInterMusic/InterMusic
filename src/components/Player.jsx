@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { fmt } from '../api';
 import { Play, Pause, Prev, Next, Queue, Volume, Heart, LyricsIcon, Plus, EqSliders } from './Icons';
 import useList, { openPlaylistPicker } from '../useList';
@@ -6,7 +6,32 @@ import useSettings from '../useSettings';
 import { playScrub } from '../scrubSound';
 
 export default function Player({ track, yt, onPrev, onNext, hasNext, panel, onPanel, lyrics, onLyrics, eqOpen, onEq, onArtist }) {
-  const [vol, setVol] = useState(80);
+  // Volume survives restarts; a click on the speaker mutes / restores the previous level.
+  const [vol, setVolState] = useState(() => {
+    const v = Number(localStorage.getItem('intermusic-volume'));
+    return Number.isFinite(v) && localStorage.getItem('intermusic-volume') !== null ? Math.max(0, Math.min(100, v)) : 80;
+  });
+  const lastVol = useRef(vol || 80);
+  const setVol = v => {
+    const n = Math.max(0, Math.min(100, Math.round(v)));
+    setVolState(n);
+    yt.setVolume(n);
+    if (n > 0) lastVol.current = n;
+    try { localStorage.setItem('intermusic-volume', String(n)); } catch {}
+  };
+  useEffect(() => { yt.setVolume(vol); }, []);
+
+  // Wheel over the volume changes it without scrolling the page (React wheel listeners are passive).
+  const volRef = useRef(null);
+  const wheelRef = useRef(null);
+  wheelRef.current = e => { e.preventDefault(); setVol(vol + (e.deltaY < 0 ? 5 : -5)); };
+  useEffect(() => {
+    const el = volRef.current;
+    if (!el) return;
+    const fn = e => wheelRef.current(e);
+    el.addEventListener('wheel', fn, { passive: false });
+    return () => el.removeEventListener('wheel', fn);
+  }, []);
   const [dragRatio, setDragRatio] = useState(null);
   const { has, toggle } = useList();
   const settings = useSettings();
@@ -59,6 +84,7 @@ export default function Player({ track, yt, onPrev, onNext, hasNext, panel, onPa
 
   return (
     <div id="player" className={track ? 'on' : ''}>
+      {track?.imgUrl && <div className="pl-tint" style={{ backgroundImage: `url('${track.imgUrl}')` }} aria-hidden="true" />}
       <div className="pl-track">
         <button className="pl-art" onClick={onLyrics} disabled={!track} aria-label="Afficher les paroles" title="Paroles">
           {track && <img src={track.imgUrl} alt="" />}
@@ -92,7 +118,6 @@ export default function Player({ track, yt, onPrev, onNext, hasNext, panel, onPa
             disabled={!track}
             aria-label={yt.playing ? 'Pause' : 'Lecture'}
           >
-            <span className="pl-play-ring" aria-hidden="true" />
             <span className="pl-play-morph" aria-hidden="true">
               <span className="pl-ico pl-ico-play"><Play size={20} /></span>
               <span className="pl-ico pl-ico-pause"><Pause size={20} /></span>
@@ -117,12 +142,15 @@ export default function Player({ track, yt, onPrev, onNext, hasNext, panel, onPa
       </div>
 
       <div className="pl-right">
-        <label className="pl-vol">
-          <Volume size={18} />
-          <input type="range" min="0" max="100" value={vol} aria-label="Volume"
+        <div className="pl-vol" ref={volRef}>
+          <button type="button" className="pl-btn pl-mute" onClick={() => setVol(vol ? 0 : lastVol.current)}
+            aria-label={vol ? 'Couper le son' : 'Rétablir le son'} title={vol ? 'Couper le son' : 'Rétablir le son'}>
+            <Volume size={18} level={vol === 0 ? 0 : vol < 50 ? 1 : 2} />
+          </button>
+          <input type="range" min="0" max="100" value={vol} aria-label="Volume" title={`Volume ${vol} %`}
             style={{ '--v': `${vol}%` }}
-            onChange={e => { setVol(+e.target.value); yt.setVolume(+e.target.value); }} />
-        </label>
+            onChange={e => setVol(+e.target.value)} />
+        </div>
         <button className={`pl-btn${eqOpen || (settings.eqEnabled !== false && (settings.eq || []).some(v => v !== 0)) ? ' active' : ''}`} onClick={onEq} aria-label="Égaliseur" title="Égaliseur">
           <EqSliders size={18} />
         </button>

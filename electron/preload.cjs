@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('api', {
   ytAudio: id => ipcRenderer.invoke('yt-audio', id),
   importPlaylist: u => ipcRenderer.invoke('playlist', u),
   lyrics: payload => ipcRenderer.invoke('lyrics', payload),
+  recognize: pcm => ipcRenderer.invoke('recognize', pcm),
+  lyricsSearch: text => ipcRenderer.invoke('lyrics-search', text),
   discordRpc: payload => ipcRenderer.invoke('discord-rpc', payload),
   setSettings: s => ipcRenderer.invoke('set-settings', s),
   clearYtCache: () => ipcRenderer.invoke('clear-yt-cache'),

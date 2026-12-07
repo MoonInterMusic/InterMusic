@@ -18,6 +18,7 @@ import ImportModal from './components/ImportModal';
 import SettingsModal from './components/SettingsModal';
 import PlaylistPicker from './components/PlaylistPicker';
 import EqualizerModal from './components/EqualizerModal';
+import SearchModal from './components/SearchModal';
 import { Play, Shuffle } from './components/Icons';
 
 const trackKey = t => String(t?.id || `${t?.name || ''}::${t?.artist || ''}`).toLowerCase();
@@ -115,6 +116,8 @@ export default function App() {
   const [importing, setImporting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [eqOpen, setEqOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const openSearch = useCallback(() => setSearchOpen(true), []);
   const [openPlId, setOpenPlId] = useState(null);
   const [flowLoading, setFlowLoading] = useState(false);
   const { items: liked, has, toggle, reorderTracks, reorderPlaylist, removeFromPlaylist } = useList();
@@ -346,9 +349,7 @@ export default function App() {
         </header>
       )}
       <div className="ambient" style={current ? { backgroundImage: `url('${current.imgUrl}')` } : undefined} />
-      <Nav onPick={a => { setProfile(null); setView('home'); playAlbum(a); }}
-        onPlayTrack={(list, i) => { setProfile(null); playAt(list, i); }}
-        onArtist={ar => { setView('home'); openArtist(ar); }}
+      <Nav onSearch={openSearch}
         onHome={() => { setProfile(null); setView('home'); }}
         onList={() => { setProfile(null); setOpenPlId(null); setView('liste'); }}
         onImport={() => setImporting(true)}
@@ -430,7 +431,7 @@ export default function App() {
 
       <LyricsView open={lyricsOpen} track={current} yt={yt} onClose={() => setLyricsOpen(false)}
         onArtist={() => current?.artistId && openArtist({ id: current.artistId, name: current.artist })} />
-      <NowPlaying track={current} open={panel} onToggle={() => setPanel(p => !p)}
+      <NowPlaying track={current} playing={yt.playing} open={panel} onToggle={() => setPanel(p => !p)}
         queue={queue} index={index} onPick={i => playAt(queue, i)} />
       <Player track={current} yt={yt} onPrev={() => nav.current.prev()} onNext={() => nav.current.next()}
         hasNext={index + 1 < queue.length} panel={panel} onPanel={() => setPanel(p => !p)}
@@ -441,8 +442,14 @@ export default function App() {
         setImporting(false); setProfile(null); setView('liste'); setOpenPlId(pl.id);
         showToast(`${pl.tracks.length} titres importés`);
       }} />}
-      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} onCleared={() => showToast('Cache YouTube vidé')} />}
+      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} onCleared={() => showToast('Cache YouTube vidé')} onOpenEq={() => setEqOpen(true)} />}
       {eqOpen && <EqualizerModal onClose={() => setEqOpen(false)} />}
+      {searchOpen && (
+        <SearchModal onClose={() => setSearchOpen(false)}
+          onPlayTrack={(list, i) => { setProfile(null); autoThemeRef.current = { tracks: list }; playAt(list, i); }}
+          onPick={a => { setProfile(null); setView('home'); playAlbum(a); }}
+          onArtist={ar => { setView('home'); openArtist(ar); }} />
+      )}
       <PlaylistPicker onToast={showToast} />
       <div id="toast" className={toast ? 'show' : ''}>{toast}</div>
     </>

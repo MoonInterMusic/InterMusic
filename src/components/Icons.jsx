@@ -6,8 +6,23 @@ export const Play = p => <I {...p} d={<path d="M8 5.14v13.72a1 1 0 0 0 1.5.86l11
 export const Pause = p => <I {...p} d={<><rect x="6" y="5" width="4" height="14" rx="1.2" /><rect x="14" y="5" width="4" height="14" rx="1.2" /></>} />;
 export const Prev = p => <I {...p} d={<><rect x="5" y="5" width="2.4" height="14" rx="1" /><path d="M19 6.2v11.6a.9.9 0 0 1-1.4.75L9.2 12.75a.9.9 0 0 1 0-1.5l8.4-5.8A.9.9 0 0 1 19 6.2z" /></>} />;
 export const Next = p => <I {...p} d={<><rect x="16.6" y="5" width="2.4" height="14" rx="1" /><path d="M5 6.2v11.6a.9.9 0 0 0 1.4.75l8.4-5.8a.9.9 0 0 0 0-1.5L6.4 5.45A.9.9 0 0 0 5 6.2z" /></>} />;
-export const Queue = p => <I {...p} d={<path d="M3 6h13v2H3zm0 5h13v2H3zm0 5h9v2H3zm15-3v-6l5 3z" />} />;
-export const Volume = p => <I {...p} d={<path d="M4 9v6h4l5 4V5L8 9H4zm12.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z" />} />;
+export const Queue = ({ size = 20 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4 6h12M4 12h9M4 18h9" />
+    <path d="M17 14.2v5.6a.5.5 0 0 0 .76.43l4.3-2.8a.5.5 0 0 0 0-.84l-4.3-2.8a.5.5 0 0 0-.76.41z" fill="currentColor" stroke="none" />
+  </svg>
+);
+// level: 0 = muted, 1 = low, 2 = high
+export const Volume = ({ size = 20, level = 2 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4 9.5v5a1 1 0 0 0 1 1h2.6l4.1 3.4a.8.8 0 0 0 1.3-.62V5.72a.8.8 0 0 0-1.3-.62L7.6 8.5H5a1 1 0 0 0-1 1z" />
+    {level === 0 && <path d="m16.5 9.5 5 5M21.5 9.5l-5 5" />}
+    {level >= 1 && <path d="M16 9a4.2 4.2 0 0 1 0 6" />}
+    {level >= 2 && <path d="M18.8 6.4a8 8 0 0 1 0 11.2" />}
+  </svg>
+);
 export const Chevron = ({ dir = 'right', size = 20 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"
     strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
@@ -28,11 +43,10 @@ export const Heart = ({ on, size = 18 }) => (
 );
 
 export const LyricsIcon = ({ size = 18 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"
     strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M4 6h16M4 11h11M4 16h7" />
-    <circle cx="17.5" cy="16.5" r="2.5" />
-    <path d="M20 16.5V9l-4 1" />
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" />
   </svg>
 );
 
@@ -51,9 +65,12 @@ export const Plus = ({ size = 16 }) => (
 );
 
 export const EqSliders = ({ size = 18 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-    strokeLinecap="round" aria-hidden="true">
-    <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" />
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4 6h3M11 6h9M4 12h9M17 12h3M4 18h1M9 18h11" />
+    <circle cx="9" cy="6" r="2" />
+    <circle cx="15" cy="12" r="2" />
+    <circle cx="7" cy="18" r="2" />
   </svg>
 );
 

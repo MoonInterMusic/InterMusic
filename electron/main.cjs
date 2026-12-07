@@ -11,7 +11,7 @@ const EXE_NAME = path.basename(process.env.PORTABLE_EXECUTABLE_FILE || process.e
 const IS_UNINSTALL = process.argv.includes('--uninstall');
 const IS_SETUP = !IS_UNINSTALL && (process.argv.includes('--setup') || process.env.INTERMUSIC_SETUP === '1' || EXE_NAME.includes('setup'));
 // The installer must not share (and lock) the profile of an InterMusic that may be running.
-if (IS_SETUP) app.setPath('userData', path.join(app.getPath('temp'), 'InterMusic-Setup'));
+if (IS_SETUP) app.setPath('userData', path.join(app.getPath('temp'), 'InterMusic-Setup-profile'));
 
 // Fixed port: the YouTube embed needs an http origin, and localStorage ("Ma liste") is tied to it.
 const PORT = 47831;

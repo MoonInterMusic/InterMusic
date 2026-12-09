@@ -52,7 +52,7 @@ const parseLen = txt => {
   if (p.some(Number.isNaN)) return 0;
   return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p.length === 2 ? p[0] * 60 + p[1] : 0;
 };
-const JUNK_WORDS = ['karaoke', 'instrumental', '8d audio', 'slowed', 'reverb', 'nightcore', 'sped up', 'reaction', 'tutorial', 'cover'];
+const JUNK_WORDS = ['karaoke', 'instrumental', '8d audio', '8d', 'slowed', 'reverb', 'nightcore', 'sped up', 'speed up', 'reaction', 'tutorial', 'cover', 'live', 'concert', 'acoustic', 'acoustique', 'remix', 'mashup', 'bass boosted', 'extended', 'piano', 'lofi', 'version', 'skyrock', 'session', 'freestyle'];
 
 function extractVideos(json) {
   const out = [];
@@ -76,10 +76,12 @@ function extractVideos(json) {
 }
 
 function rankVideos(videos, title, artist, targetDur) {
+  const words = s => new Set(norm(s).split(' ').filter(w => w.length > 1));
+  // Title words that actually identify the song (drop "feat", "remix" style noise kept in Deezer titles).
+  const tWords = [...words(title)].filter(w => !['feat', 'ft', 'with', 'version', 'edit', 'radio', 'remaster', 'remastered', 'original', 'mix'].includes(w));
+  const aWords = [...words(artist)].filter(w => w.length > 1);
   const nt = norm(title);
-  const na = norm(artist);
-  const tWords = nt.split(' ').filter(w => w.length > 1);
-  const aWords = na.split(' ').filter(w => w.length > 1);
+  const mainArtist = norm(String(artist || '').split(/,|&| feat.?| ft.?| x /i)[0]);
   const seen = new Set();
   const scored = [];
 
@@ -88,26 +90,31 @@ function rankVideos(videos, title, artist, targetDur) {
     seen.add(v.id);
     const vt = norm(v.title);
     const va = norm(v.author);
-    const combined = `${vt} ${va}`;
+    const vtW = words(v.title);
+    const combinedW = new Set([...vtW, ...words(v.author)]);
 
-    // Skip obvious junk unless requested in title
-    if (JUNK_WORDS.some(j => combined.includes(j) && !nt.includes(j))) continue;
-    // Skip tiny clips (< 35s) or huge compilations (> 2.5x) when we know track duration
-    if (targetDur > 45 && v.dur > 0 && (v.dur < 35 || v.dur > targetDur * 2.5)) continue;
+    // Covers, live versions, sped up / slowed edits… unless the track itself is one.
+    if (JUNK_WORDS.some(j => ` ${vt} ${va} `.includes(` ${j} `) && !nt.includes(j))) continue;
+    if (targetDur > 45 && v.dur > 0 && (v.dur < 35 || v.dur > targetDur * 1.8)) continue;
 
-    // Require title match when we have title words
-    const matchedTitle = tWords.filter(w => vt.includes(w)).length;
-    if (tWords.length > 0 && matchedTitle / tWords.length < 0.6) continue;
+    // Whole-word matches: the title must be there, and so must the artist.
+    const matchedTitle = tWords.filter(w => vtW.has(w)).length;
+    if (tWords.length && matchedTitle / tWords.length < 0.7) continue;
+    const matchedArtist = aWords.filter(w => combinedW.has(w)).length;
+    const topic = va.endsWith(' topic') && mainArtist && va.startsWith(mainArtist);
+    if (aWords.length && !matchedArtist && !topic) continue;
 
-    let score = (matchedTitle / Math.max(1, tWords.length)) * 50;
-    if (vt.includes(nt)) score += 25;
-    if (aWords.some(w => combined.includes(w))) score += 20;
-    if (va.includes('official') || va.includes('officiel') || va.includes('topic') || vt.includes('audio') || vt.includes('lyrics') || vt.includes('paroles')) score += 10;
+    let score = (matchedTitle / Math.max(1, tWords.length)) * 40 + (matchedArtist / Math.max(1, aWords.length)) * 25;
+    if (vt.includes(nt)) score += 15;
+    // "Artist - Topic" channels carry the exact studio audio from YouTube Music.
+    if (topic) score += 45;
+    else if (mainArtist && (va === mainArtist || va.startsWith(mainArtist + ' ') || va.includes('vevo'))) score += 25;
+    else if (va.includes('official') || va.includes('officiel')) score += 10;
+    if (/(clip|music video|video officielle|official video)/.test(vt)) score -= 15; // clips often have intros / outros
+    else if (/(audio|official audio|audio officiel|visualizer)/.test(vt)) score += 10;
     if (targetDur > 0 && v.dur > 0) {
       const diff = Math.abs(v.dur - targetDur);
-      if (diff <= 5) score += 25;
-      else if (diff <= 15) score += 15;
-      else if (diff > 45) score -= 25;
+      score += diff <= 2 ? 40 : diff <= 5 ? 30 : diff <= 10 ? 15 : diff <= 20 ? 0 : -40;
     }
     scored.push({ id: v.id, score });
   }
@@ -156,7 +163,7 @@ async function resolveYt({ q, title, artist, duration }) {
 // Up to 15 matched & ranked YouTube video ids for a query.
 ipcMain.handle('yt', async (_, payload) => {
   const opts = typeof payload === 'string' ? { q: payload, title: '', artist: '', duration: 0 } : payload;
-  const key = `v3:${opts.q.trim().toLowerCase()}:${opts.duration || 0}`;
+  const key = `v4:${opts.q.trim().toLowerCase()}:${opts.duration || 0}`; // v4: stricter matching, old picks ignored
   const cached = ytCache.get(key);
   if (cached && cached.length) return cached;
   if (!ytInFlight.has(key)) {

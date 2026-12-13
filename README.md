@@ -3,12 +3,13 @@
 # ● InterMusic
 
 **Des morceaux complets, gratuits et sans pub.**
-Un lecteur de musique pour Windows et Linux, sans compte et sans abonnement.
+Un lecteur de musique pour Windows, Linux et iOS, sans compte et sans abonnement.
 
 [![Dernière version](https://img.shields.io/github/v/release/MoonInterMusic/InterMusic?label=version&color=e04f33)](https://github.com/MoonInterMusic/InterMusic/releases/latest)
 [![Téléchargements](https://img.shields.io/github/downloads/MoonInterMusic/InterMusic/total?color=e04f33)](https://github.com/MoonInterMusic/InterMusic/releases)
 ![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0c0c0e)
 ![Linux](https://img.shields.io/badge/Linux-AppImage-0c0c0e)
+![iOS](https://img.shields.io/badge/iOS-17%2B%20IPA-0c0c0e)
 
 [**Télécharger**](https://github.com/MoonInterMusic/InterMusic/releases/latest)
 
@@ -44,6 +45,11 @@ Un lecteur de musique pour Windows et Linux, sans compte et sans abonnement.
 - Mini-lecteur quand l'app est réduite.
 - Recherche rapide avec <kbd>Ctrl</kbd> + <kbd>K</kbd>.
 - Thèmes de couleurs, et réglage de l'animation et du tremblement sur les basses.
+- **Contrôle à distance en Wi-Fi** : contrôle la musique de ton PC directement depuis l'application iOS sur le même réseau.
+
+**Version iOS (SwiftUI · Liquid Glass)**
+- Interface native inspirée d'Apple Music avec fond ambiant dynamique et effets *Liquid Glass*.
+- Audio complet sans pub via **InnerTube**, paroles synchronisées (LRCLIB), file d'attente, radio automatique, import Spotify/Deezer, égaliseur 10 bandes, minuterie et contrôles écran verrouillé.
 
 ## Installation
 
@@ -60,6 +66,15 @@ chmod +x InterMusic-x.y.z.AppImage
 ./InterMusic-x.y.z.AppImage
 ```
 
+### iOS (iPhone / iPad — iOS 17+)
+1. **Via AltStore Classic ou SideStore** *(recommandé pour les mises à jour automatiques)* : ajoute la source suivante dans l'app :
+   ```text
+   https://github.com/MoonInterMusic/InterMusic/releases/download/ios-source/AltStore-source.json
+   ```
+2. **Via Sideloadly ou iloader** : télécharge directement `InterMusic.ipa` depuis les [Releases](https://github.com/MoonInterMusic/InterMusic/releases) (tag `ios-v*`) et installe-le en USB.
+
+> **Note** : AltStore PAL (version européenne) n'accepte que les apps notariées par Apple. Utilise AltStore Classic, SideStore, Sideloadly ou iloader.
+
 ## Confidentialité
 
 - Aucun compte, aucune pub, aucun traqueur.
@@ -75,9 +90,9 @@ npm run app     # build + lancement Electron
 npm run dist    # installeurs Windows et Linux
 ```
 
-Les releases sont compilées automatiquement par GitHub Actions à chaque tag `v*`.
+Les releases desktop sont compilées automatiquement par GitHub Actions à chaque tag `v*`, et l'IPA iOS (+ source AltStore) à chaque tag `ios-v*`.
 
-**Stack** : Electron, React, Vite, Web Audio API, Transformers.js (Whisper).
+**Stack** : Electron, React, Vite, Web Audio API, Transformers.js (Whisper) · **iOS** : SwiftUI, AVFoundation, Network.
 
 ## Remerciements
 

@@ -40,7 +40,7 @@ jobs:
             -target InterMusic \
             -configuration Release \
             -sdk iphoneos \
-            -derivedDataPath build-ios \
+            CONFIGURATION_BUILD_DIR="$PWD/build-ios" \
             MARKETING_VERSION="${{ steps.meta.outputs.version }}" \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             CODE_SIGNING_ALLOWED=NO \
@@ -51,7 +51,7 @@ jobs:
       - name: Package InterMusic.ipa
         run: |
           mkdir -p dist-ios/Payload
-          cp -R build-ios/Build/Products/Release-iphoneos/InterMusic.app dist-ios/Payload/
+          cp -R build-ios/InterMusic.app dist-ios/Payload/
           (cd dist-ios && zip -r -y InterMusic.ipa Payload)
           cp build/icon.png dist-ios/InterMusic-icon.png
 

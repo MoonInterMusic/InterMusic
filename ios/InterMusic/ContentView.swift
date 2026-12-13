@@ -80,6 +80,7 @@ struct ContentView: View {
     @EnvironmentObject private var library: MusicLibrary
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var player: MusicPlayer
+    @EnvironmentObject private var remote: DesktopRemoteController
 
     @State private var selectedTab = 0
     @State private var showNowPlaying = false
@@ -87,37 +88,43 @@ struct ContentView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            TabView(selection: $selectedTab) {
-                HomeView(onPickPlaylist: { playlistPickerTrack = $0 })
-                    .tabItem { Label("Accueil", systemImage: "house.fill") }
-                    .tag(0)
-
-                SearchView(onPickPlaylist: { playlistPickerTrack = $0 })
-                    .tabItem { Label("Recherche", systemImage: "magnifyingglass") }
-                    .tag(1)
-
-                LibraryView(onPickPlaylist: { playlistPickerTrack = $0 })
-                    .tabItem { Label("Bibliothèque", systemImage: "rectangle.stack.fill") }
-                    .tag(2)
-
-                SettingsView()
-                    .tabItem { Label("Réglages", systemImage: "gearshape.fill") }
-                    .tag(3)
+            Group {
+                switch selectedTab {
+                case 0:
+                    HomeView(onPickPlaylist: { playlistPickerTrack = $0 })
+                case 1:
+                    SearchView(onPickPlaylist: { playlistPickerTrack = $0 })
+                case 2:
+                    LibraryView(onPickPlaylist: { playlistPickerTrack = $0 })
+                case 3:
+                    PCRemoteTabView()
+                default:
+                    SettingsView()
+                }
             }
-            .tint(settings.accentColor)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if player.currentTrack != nil {
-                MiniPlayerBar(showNowPlaying: $showNowPlaying)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 56)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            VStack(spacing: 10) {
+                if player.currentTrack != nil && selectedTab != 3 {
+                    MiniPlayerBar(showNowPlaying: $showNowPlaying)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
+                LiquidGlassTabBar(
+                    selectedTab: $selectedTab,
+                    pcBadgeActive: remote.connectedPC != nil || !remote.discoveredPCs.isEmpty
+                )
             }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 8)
         }
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .fullScreenCover(isPresented: $showNowPlaying) {
             NowPlayingSheet(onPickPlaylist: { playlistPickerTrack = $0 })
                 .environmentObject(player)
                 .environmentObject(library)
                 .environmentObject(settings)
+                .environmentObject(remote)
         }
         .sheet(item: $playlistPickerTrack) { track in
             PlaylistPickerSheet(track: track)
@@ -132,6 +139,96 @@ struct ContentView: View {
         } message: {
             Text(player.errorMessage ?? "")
         }
+    }
+}
+
+// MARK: - Custom Floating Liquid Glass Bottom Bar (iOS Only)
+
+struct LiquidGlassTabBar: View {
+    @Binding var selectedTab: Int
+    let pcBadgeActive: Bool
+    @EnvironmentObject private var settings: SettingsStore
+    @Namespace private var tabNS
+
+    private let items: [(tag: Int, title: String, icon: String)] = [
+        (0, "Accueil", "house.fill"),
+        (1, "Recherche", "magnifyingglass"),
+        (2, "Biblio", "rectangle.stack.fill"),
+        (3, "PC", "desktopcomputer"),
+        (4, "Réglages", "gearshape.fill")
+    ]
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(items, id: \.tag) { item in
+                let isSelected = selectedTab == item.tag
+                Button {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+                        selectedTab = item.tag
+                    }
+                } label: {
+                    VStack(spacing: 3) {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: item.icon)
+                                .font(.system(size: 18, weight: isSelected ? .bold : .medium))
+                            if item.tag == 3 && pcBadgeActive {
+                                Circle()
+                                    .fill(Color.green)
+                                    .frame(width: 7, height: 7)
+                                    .offset(x: 4, y: -2)
+                            }
+                        }
+                        Text(item.title)
+                            .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background {
+                        if isSelected {
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            Color.white.opacity(0.24),
+                                            Color.white.opacity(0.08)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .stroke(Color.white.opacity(0.38), lineWidth: 0.8)
+                                )
+                                .matchedGeometryEffect(id: "activeTabPill", in: tabNS)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(
+            Capsule()
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.55),
+                            Color(white: 0.82).opacity(0.22),
+                            Color.white.opacity(0.08),
+                            Color(white: 0.90).opacity(0.38)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1.2
+                )
+        )
+        .shadow(color: .black.opacity(0.5), radius: 22, x: 0, y: 12)
     }
 }
 
@@ -1964,6 +2061,265 @@ struct RemoteControlSheet: View {
                     Button("Fermer") { dismiss() }
                 }
             }
+            .onAppear {
+                remote.startDiscovery()
+            }
+        }
+    }
+}
+
+// MARK: - Dedicated PC Remote Tab View (Liquid Glass)
+
+struct PCRemoteTabView: View {
+    @EnvironmentObject private var remote: DesktopRemoteController
+    @EnvironmentObject private var settings: SettingsStore
+
+    @State private var manualIP = ""
+    @State private var isDraggingSeek = false
+    @State private var seekValue: Double = 0
+    @State private var volumeValue: Double = 100
+    @State private var isDraggingVol = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 22) {
+                    if let pc = remote.connectedPC {
+                        // Connected PC Header Pill
+                        HStack {
+                            HStack(spacing: 8) {
+                                Circle().fill(Color.green).frame(width: 9, height: 9)
+                                Text(pc.host).font(.subheadline.bold())
+                                Text("(\(pc.ip))").font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("Déconnecter") {
+                                remote.disconnect()
+                            }
+                            .font(.caption.bold())
+                            .foregroundStyle(.red)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .liquidGlass(cornerRadius: 18, opacity: 0.25)
+
+                        if let st = remote.remoteState {
+                            // Main Liquid Glass Remote Player Card
+                            VStack(spacing: 18) {
+                                ArtworkView(url: st.artworkURL, size: 220, cornerRadius: 20)
+                                    .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
+
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(st.title)
+                                            .font(.title3.bold())
+                                            .foregroundStyle(.white)
+                                            .lineLimit(1)
+                                        Text(st.artist)
+                                            .font(.subheadline)
+                                            .foregroundStyle(.white.opacity(0.72))
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Button {
+                                        remote.sendAction("like")
+                                    } label: {
+                                        Image(systemName: st.isLiked ? "heart.fill" : "heart")
+                                            .font(.title2)
+                                            .foregroundStyle(st.isLiked ? settings.accentColor : .white.opacity(0.75))
+                                            .frame(width: 42, height: 42)
+                                            .background(.ultraThinMaterial, in: Circle())
+                                    }
+                                }
+
+                                // Interactive Seek Bar for PC
+                                VStack(spacing: 6) {
+                                    Slider(
+                                        value: Binding(
+                                            get: { isDraggingSeek ? seekValue : st.currentTime },
+                                            set: { seekValue = $0 }
+                                        ),
+                                        in: 0...max(1, st.duration),
+                                        onEditingChanged: { editing in
+                                            isDraggingSeek = editing
+                                            if !editing {
+                                                remote.sendAction("seek", value: seekValue)
+                                            }
+                                        }
+                                    )
+                                    .tint(.white)
+
+                                    HStack {
+                                        Text(Track.formatTime(isDraggingSeek ? seekValue : st.currentTime))
+                                        Spacer()
+                                        Text(Track.formatTime(st.duration))
+                                    }
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.white.opacity(0.65))
+                                }
+
+                                // Transport Controls (-15s, Prev, Play/Pause, Next, +15s)
+                                HStack(spacing: 22) {
+                                    Button {
+                                        remote.sendAction("seek", value: max(0, st.currentTime - 15))
+                                    } label: {
+                                        Image(systemName: "gobackward.15")
+                                            .font(.title3)
+                                            .foregroundStyle(.white.opacity(0.8))
+                                    }
+
+                                    Button { remote.sendAction("prev") } label: {
+                                        Image(systemName: "backward.fill")
+                                            .font(.title2)
+                                            .foregroundStyle(.white)
+                                    }
+
+                                    Button { remote.sendAction("toggle") } label: {
+                                        ZStack {
+                                            Circle()
+                                                .fill(settings.accentColor.gradient)
+                                                .frame(width: 64, height: 64)
+                                                .shadow(color: settings.accentColor.opacity(0.45), radius: 12, y: 4)
+                                            Image(systemName: st.isPlaying ? "pause.fill" : "play.fill")
+                                                .font(.title)
+                                                .foregroundStyle(.white)
+                                        }
+                                    }
+
+                                    Button { remote.sendAction("next") } label: {
+                                        Image(systemName: "forward.fill")
+                                            .font(.title2)
+                                            .foregroundStyle(.white)
+                                    }
+
+                                    Button {
+                                        remote.sendAction("seek", value: min(st.duration, st.currentTime + 15))
+                                    } label: {
+                                        Image(systemName: "goforward.15")
+                                            .font(.title3)
+                                            .foregroundStyle(.white.opacity(0.8))
+                                    }
+                                }
+
+                                // Volume Control Bar for PC
+                                HStack(spacing: 12) {
+                                    Button {
+                                        remote.sendAction("mute")
+                                    } label: {
+                                        Image(systemName: st.isMuted || st.volume <= 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                            .foregroundStyle(st.isMuted ? .red : .white.opacity(0.85))
+                                    }
+
+                                    Slider(
+                                        value: Binding(
+                                            get: { isDraggingVol ? volumeValue : st.volume },
+                                            set: { volumeValue = $0 }
+                                        ),
+                                        in: 0...100,
+                                        onEditingChanged: { editing in
+                                            isDraggingVol = editing
+                                            if !editing {
+                                                remote.sendAction("volume", value: volumeValue)
+                                            }
+                                        }
+                                    )
+                                    .tint(settings.accentColor)
+
+                                    Text("\(Int(isDraggingVol ? volumeValue : st.volume))%")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.white.opacity(0.7))
+                                        .frame(width: 36, alignment: .trailing)
+                                }
+                                .padding(.top, 4)
+                            }
+                            .padding(20)
+                            .liquidGlass(cornerRadius: 26, opacity: 0.30)
+                        } else {
+                            ProgressView("Connexion à \(pc.host)...")
+                                .padding(40)
+                        }
+
+                        if let err = remote.errorMessage {
+                            Text(err)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
+                    } else {
+                        // Discovery Card
+                        VStack(alignment: .leading, spacing: 14) {
+                            HStack {
+                                Image(systemName: "desktopcomputer")
+                                    .font(.title2)
+                                    .foregroundStyle(settings.accentColor)
+                                Text("Ordinateurs sur le Wi-Fi")
+                                    .font(.headline)
+                                Spacer()
+                                ProgressView()
+                            }
+
+                            if remote.discoveredPCs.isEmpty {
+                                Text("Lance InterMusic sur ton PC (même réseau Wi-Fi) pour le détecter automatiquement.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                ForEach(remote.discoveredPCs) { pc in
+                                    Button {
+                                        remote.connect(to: pc)
+                                    } label: {
+                                        HStack {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(pc.host).font(.headline).foregroundStyle(.white)
+                                                Text(pc.ip).font(.caption).foregroundStyle(.secondary)
+                                            }
+                                            Spacer()
+                                            Text("Connecter")
+                                                .font(.caption.bold())
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 6)
+                                                .background(settings.accentColor, in: Capsule())
+                                                .foregroundStyle(.white)
+                                        }
+                                        .padding(12)
+                                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .padding(18)
+                        .liquidGlass(cornerRadius: 22, opacity: 0.25)
+
+                        // Manual IP Card
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Connexion manuelle (IP locale)")
+                                .font(.headline)
+                            HStack(spacing: 10) {
+                                TextField("Ex: 192.168.1.25", text: $manualIP)
+                                    .keyboardType(.decimalPad)
+                                    .padding(10)
+                                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                                Button("Connecter") {
+                                    remote.connectManual(ip: manualIP)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(manualIP.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+                        }
+                        .padding(18)
+                        .liquidGlass(cornerRadius: 22, opacity: 0.22)
+                    }
+                }
+                .padding()
+                .padding(.bottom, 100)
+            }
+            .background {
+                if let url = remote.remoteState?.artworkURL {
+                    AmbientArtworkBackdrop(url: url, accent: settings.accentColor)
+                } else {
+                    Color.black.ignoresSafeArea()
+                }
+            }
+            .navigationTitle("Contrôle PC")
             .onAppear {
                 remote.startDiscovery()
             }

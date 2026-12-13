@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
 import { getJSON, trackIds, prefetch, mapDzAlbum, mapDzTrack, mapDzArtist, GENRES } from './api';
 import useYouTube from './useYouTube';
 import useList from './useList';
@@ -12,15 +12,16 @@ import TrackList from './components/TrackList';
 import GenreGrid from './components/GenreGrid';
 import Player from './components/Player';
 import NowPlaying from './components/NowPlaying';
-import LyricsView from './components/LyricsView';
-import ArtistProfile from './components/ArtistProfile';
-import ImportModal from './components/ImportModal';
-import SettingsModal from './components/SettingsModal';
 import PlaylistPicker from './components/PlaylistPicker';
-import EqualizerModal from './components/EqualizerModal';
-import { LibraryView, PlaylistView } from './components/Library';
-import SearchModal from './components/SearchModal';
-import { Play, Shuffle } from './components/Icons';
+
+const LyricsView = lazy(() => import('./components/LyricsView'));
+const ArtistProfile = lazy(() => import('./components/ArtistProfile'));
+const ImportModal = lazy(() => import('./components/ImportModal'));
+const SettingsModal = lazy(() => import('./components/SettingsModal'));
+const EqualizerModal = lazy(() => import('./components/EqualizerModal'));
+const SearchModal = lazy(() => import('./components/SearchModal'));
+const LibraryView = lazy(() => import('./components/Library').then(m => ({ default: m.LibraryView })));
+const PlaylistView = lazy(() => import('./components/Library').then(m => ({ default: m.PlaylistView })));
 
 const trackKey = t => String(t?.id || `${t?.name || ''}::${t?.artist || ''}`).toLowerCase();
 
@@ -262,6 +263,7 @@ export default function App() {
   }, []);
 
   const current = queue[index] || null;
+  const heroAlbums = useMemo(() => albums.slice(0, 7), [albums]);
 
   // A play counts for the history (and the personal mixes) after 30 s, or half of a short track.
   const recordedRef = useRef('');
@@ -302,9 +304,10 @@ export default function App() {
   useEffect(() => {
     window.api?.sendMiniState?.({
       track: current, playing: yt.playing, liked: currentLiked,
-      time: yt.time, duration: yt.duration || current?.duration || 0, at: Date.now(),
+      time: yt.time, duration: yt.duration || current?.duration || 0,
+      volume: yt.volume ?? 100, muted: !!yt.muted, at: Date.now(),
     });
-  }, [current?.id, yt.playing, currentLiked, yt.duration, Math.floor(yt.time / 3)]);
+  }, [current?.id, yt.playing, currentLiked, yt.duration, yt.volume, yt.muted, Math.floor(yt.time / 2)]);
 
   const [winMax, setWinMax] = useState(false);
   const hasTb = !!window.api?.winAction;
@@ -315,13 +318,18 @@ export default function App() {
   }, [hasTb]);
 
   useEffect(() => {
-    return window.api?.onMiniAction?.(action => {
+    return window.api?.onMiniAction?.(msg => {
+      const action = typeof msg === 'string' ? msg : msg?.action;
+      const value = typeof msg === 'object' ? msg?.value : undefined;
       if (action === 'toggle') yt.toggle();
       else if (action === 'prev') nav.current.prev();
       else if (action === 'next') nav.current.next();
       else if (action === 'like' && current) toggle('track', current);
+      else if (action === 'seek' && typeof value === 'number') yt.seek?.(value);
+      else if (action === 'volume' && typeof value === 'number') yt.setVolume?.(Math.max(0, Math.min(100, Math.round(value))));
+      else if (action === 'mute') yt.toggleMute?.();
     });
-  }, [yt.toggle, current, toggle]);
+  }, [yt.toggle, yt.seek, yt.setVolume, yt.toggleMute, current, toggle]);
 
   return (
     <>
@@ -356,30 +364,36 @@ export default function App() {
         onImport={() => setImporting(true)}
         onSettings={() => setSettingsOpen(true)} />
       {profile ? (
-        <ArtistProfile artist={profile} onClose={closeArtist} onPlay={playAt} onAlbum={playAlbum}
-          onArtist={openArtist} currentId={current?.id} playing={yt.playing} />
+        <Suspense fallback={null}>
+          <ArtistProfile artist={profile} onClose={closeArtist} onPlay={playAt} onAlbum={playAlbum}
+            onArtist={openArtist} currentId={current?.id} playing={yt.playing} />
+        </Suspense>
       ) : view === 'liste' && openPl ? (
-        <PlaylistView pl={openPl} current={current} playing={yt.playing}
-          onBack={() => setOpenPlId(null)}
-          onPlay={shuffled => startPlaylist(openPl.tracks, shuffled)}
-          onPickTrack={i => { autoThemeRef.current = { tracks: openPl.tracks }; playAt(openPl.tracks, i); }}
-          onReorder={(from, to) => reorderPlaylist(openPl.id, from, to)}
-          onRemoveTrack={i => { removeFromPlaylist(openPl.id, i); showToast('Titre retiré de la playlist'); }}
-          onDelete={() => { toggle('playlist', openPl); setOpenPlId(null); showToast('Playlist supprimée'); }} />
+        <Suspense fallback={null}>
+          <PlaylistView pl={openPl} current={current} playing={yt.playing}
+            onBack={() => setOpenPlId(null)}
+            onPlay={shuffled => startPlaylist(openPl.tracks, shuffled)}
+            onPickTrack={i => { autoThemeRef.current = { tracks: openPl.tracks }; playAt(openPl.tracks, i); }}
+            onReorder={(from, to) => reorderPlaylist(openPl.id, from, to)}
+            onRemoveTrack={i => { removeFromPlaylist(openPl.id, i); showToast('Titre retiré de la playlist'); }}
+            onDelete={() => { toggle('playlist', openPl); setOpenPlId(null); showToast('Playlist supprimée'); }} />
+        </Suspense>
       ) : view === 'liste' ? (
-        <LibraryView liked={liked} current={current} playing={yt.playing}
-          onOpenPlaylist={id => { setOpenPlId(id); window.scrollTo({ top: 0 }); }}
-          onPlayAlbum={playAlbum}
-          onPlayTracks={(list, shuffled) => startPlaylist(list, shuffled)}
-          onReorderTracks={reorderTracks}
-          onToggleAlbum={a => toggle('album', a)}
-          onImport={() => setImporting(true)} />
+        <Suspense fallback={null}>
+          <LibraryView liked={liked} current={current} playing={yt.playing}
+            onOpenPlaylist={id => { setOpenPlId(id); window.scrollTo({ top: 0 }); }}
+            onPlayAlbum={playAlbum}
+            onPlayTracks={(list, shuffled) => startPlaylist(list, shuffled)}
+            onReorderTracks={reorderTracks}
+            onToggleAlbum={a => toggle('album', a)}
+            onImport={() => setImporting(true)} />
+        </Suspense>
       ) : (<>
       <Home currentId={current?.id} playing={yt.playing} onFlow={startFlow} flowLoading={flowLoading}
         onPlayTrack={(list, i) => { autoThemeRef.current = { tracks: list }; playAt(list, i); }}
         onPlayMix={m => { startPlaylist(m.tracks, false); showToast(`${m.title} — c'est parti`); }}>
         <Section id="une" kicker="Cette semaine" title="À la une">
-          <Hero items={albums.slice(0, 7)} onPick={playAlbum} spinning={yt.playing} />
+          <Hero items={heroAlbums} onPick={playAlbum} spinning={yt.playing} />
         </Section>
         <Section id="albums" kicker="Classement" title="Top albums">
           <Carousel items={albums} onPick={playAlbum} loading={!albums.length} />
@@ -403,8 +417,12 @@ export default function App() {
       </>)}
       <footer className="footer" />
 
-      <LyricsView open={lyricsOpen} track={current} yt={yt} onClose={() => setLyricsOpen(false)}
-        onArtist={() => current?.artistId && openArtist({ id: current.artistId, name: current.artist })} />
+      {lyricsOpen && (
+        <Suspense fallback={null}>
+          <LyricsView open={lyricsOpen} track={current} yt={yt} onClose={() => setLyricsOpen(false)}
+            onArtist={() => current?.artistId && openArtist({ id: current.artistId, name: current.artist })} />
+        </Suspense>
+      )}
       <NowPlaying track={current} playing={yt.playing} open={panel} onToggle={() => setPanel(p => !p)}
         queue={queue} index={index} onPick={i => playAt(queue, i)} />
       <Player track={current} yt={yt} onPrev={() => nav.current.prev()} onNext={() => nav.current.next()}
@@ -412,18 +430,20 @@ export default function App() {
         lyrics={lyricsOpen} onLyrics={() => setLyricsOpen(l => !l)}
         eqOpen={eqOpen} onEq={() => setEqOpen(e => !e)}
         onArtist={() => current?.artistId && openArtist({ id: current.artistId, name: current.artist })} />
-      {importing && <ImportModal onClose={() => setImporting(false)} onDone={pl => {
-        setImporting(false); setProfile(null); setView('liste'); setOpenPlId(pl.id);
-        showToast(`${pl.tracks.length} titres importés`);
-      }} />}
-      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} onCleared={() => showToast('Cache YouTube vidé')} onOpenEq={() => setEqOpen(true)} />}
-      {eqOpen && <EqualizerModal onClose={() => setEqOpen(false)} />}
-      {searchOpen && (
-        <SearchModal onClose={() => setSearchOpen(false)}
-          onPlayTrack={(list, i) => { setProfile(null); autoThemeRef.current = { tracks: list }; playAt(list, i); }}
-          onPick={a => { setProfile(null); setView('home'); playAlbum(a); }}
-          onArtist={ar => { setView('home'); openArtist(ar); }} />
-      )}
+      <Suspense fallback={null}>
+        {importing && <ImportModal onClose={() => setImporting(false)} onDone={pl => {
+          setImporting(false); setProfile(null); setView('liste'); setOpenPlId(pl.id);
+          showToast(`${pl.tracks.length} titres importés`);
+        }} />}
+        {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} onCleared={() => showToast('Cache YouTube vidé')} onOpenEq={() => setEqOpen(true)} />}
+        {eqOpen && <EqualizerModal onClose={() => setEqOpen(false)} />}
+        {searchOpen && (
+          <SearchModal onClose={() => setSearchOpen(false)}
+            onPlayTrack={(list, i) => { setProfile(null); autoThemeRef.current = { tracks: list }; playAt(list, i); }}
+            onPick={a => { setProfile(null); setView('home'); playAlbum(a); }}
+            onArtist={ar => { setView('home'); openArtist(ar); }} />
+        )}
+      </Suspense>
       <PlaylistPicker onToast={showToast} />
       <div id="toast" className={toast ? 'show' : ''}>{toast}</div>
     </>

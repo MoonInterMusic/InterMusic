@@ -561,9 +561,10 @@ function startRemoteServer() {
         req.on('data', chunk => { body += chunk; if (body.length > 4096) req.destroy(); });
         req.on('end', () => {
           try {
-            const { action } = JSON.parse(body || '{}');
-            if (['toggle', 'next', 'prev'].includes(action) && mainWin && !mainWin.isDestroyed()) {
-              mainWin.webContents.send('mini-action', action);
+            const payload = JSON.parse(body || '{}');
+            const action = payload.action;
+            if (['toggle', 'next', 'prev', 'like', 'mute', 'seek', 'volume'].includes(action) && mainWin && !mainWin.isDestroyed()) {
+              mainWin.webContents.send('mini-action', payload.value !== undefined ? payload : action);
             }
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ ok: true }));

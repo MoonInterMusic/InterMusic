@@ -1280,6 +1280,11 @@ struct RemoteDesktopState {
     let artist: String
     let artworkURL: URL?
     let isPlaying: Bool
+    let isLiked: Bool
+    let currentTime: TimeInterval
+    let duration: TimeInterval
+    let volume: Double
+    let isMuted: Bool
 }
 
 @MainActor
@@ -1346,7 +1351,7 @@ final class DesktopRemoteController: ObservableObject {
         remoteState = nil
     }
 
-    func sendAction(_ action: String) {
+    func sendAction(_ action: String, value: Double? = nil) {
         guard let pc = connectedPC,
               let url = URL(string: "http://\(pc.ip):\(pc.port)/api/remote/action") else { return }
         Task {
@@ -1354,7 +1359,9 @@ final class DesktopRemoteController: ObservableObject {
             req.httpMethod = "POST"
             req.timeoutInterval = 3
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try? JSONSerialization.data(withJSONObject: ["action": action])
+            var body: [String: Any] = ["action": action]
+            if let value { body["value"] = value }
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
             _ = try? await URLSession.shared.data(for: req)
             await fetchStateOnce()
         }
@@ -1388,12 +1395,22 @@ final class DesktopRemoteController: ObservableObject {
             let artist = track?["artist"] as? String ?? host
             let imgStr = track?["imgUrl"] as? String ?? ""
             let isPlaying = (state?["playing"] as? Bool) ?? false
+            let isLiked = (state?["liked"] as? Bool) ?? false
+            let time = (state?["time"] as? Double) ?? Double(state?["time"] as? Int ?? 0)
+            let dur = (state?["duration"] as? Double) ?? Double(state?["duration"] as? Int ?? 0)
+            let vol = (state?["volume"] as? Double) ?? Double(state?["volume"] as? Int ?? 100)
+            let muted = (state?["muted"] as? Bool) ?? false
             remoteState = RemoteDesktopState(
                 host: host,
                 title: title,
                 artist: artist,
                 artworkURL: URL(string: imgStr),
-                isPlaying: isPlaying
+                isPlaying: isPlaying,
+                isLiked: isLiked,
+                currentTime: time,
+                duration: dur,
+                volume: vol,
+                isMuted: muted
             )
             errorMessage = nil
         } catch {

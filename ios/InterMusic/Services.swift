@@ -26,7 +26,7 @@ actor InnerTubeService {
 
     private let webUA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
     private let visionOSUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
-    private let cacheKey = "intermusic.ios.ytcache.v4"
+    private let cacheKey = "intermusic.ios.ytcache.v5"
     private var idCache: [String: [String]] = [:]
     private var visitorData: String = ""
     private var visitorExpiresAt: Date = .distantPast
@@ -39,7 +39,7 @@ actor InnerTubeService {
     ]
 
     init() {
-        if let data = UserDefaults.standard.data(forKey: "intermusic.ios.ytcache.v4"),
+        if let data = UserDefaults.standard.data(forKey: "intermusic.ios.ytcache.v5"),
            let saved = try? JSONDecoder().decode([String: [String]].self, from: data) {
             idCache = saved
         }
@@ -96,7 +96,7 @@ actor InnerTubeService {
                 guard !v.id.isEmpty, !seen.contains(v.id) else { return false }
                 seen.insert(v.id)
                 if duration > 0 && v.duration > 0 {
-                    return v.duration >= 30 && abs(v.duration - duration) <= 60
+                    return v.duration >= 30 && abs(v.duration - duration) <= 35
                 }
                 return v.duration == 0 || v.duration <= 600
             }.prefix(10).map(\.id)
@@ -188,7 +188,7 @@ actor InnerTubeService {
 
             let padded = " \(vt) \(va) "
             if junkWords.contains(where: { padded.contains(" \($0) ") && !nt.contains($0) }) { continue }
-            if targetDur > 45 && v.duration > 0 && (v.duration < 35 || Double(v.duration) > Double(targetDur) * 1.8) { continue }
+            if targetDur > 45 && v.duration > 0 && (v.duration < 35 || abs(v.duration - targetDur) > 45) { continue }
 
             let matchedTitle = tWords.filter { vtW.contains($0) }.count
             if !tWords.isEmpty && Double(matchedTitle) / Double(tWords.count) < 0.7 { continue }
@@ -933,6 +933,7 @@ final class MusicPlayer: ObservableObject {
                 self.currentTime = sec
             }
             if let itemDuration = self.player.currentItem?.duration.seconds,
+               self.duration <= 0,
                itemDuration.isFinite, itemDuration > 1, itemDuration < 36000 {
                 self.duration = itemDuration
             }
@@ -1154,7 +1155,8 @@ final class MusicPlayer: ObservableObject {
             duration = resolvedDur
 
             let asset = AVURLAsset(url: finalURL)
-            if let assetDur = try? await asset.load(.duration).seconds,
+            if resolvedDur <= 0,
+               let assetDur = try? await asset.load(.duration).seconds,
                assetDur.isFinite, assetDur > 1, assetDur < 36000 {
                 duration = assetDur
             }

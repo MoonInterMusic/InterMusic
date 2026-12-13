@@ -2,6 +2,8 @@ import AVFoundation
 import Combine
 import Foundation
 import MediaPlayer
+import SwiftUI
+import UIKit
 
 enum CatalogError: LocalizedError {
     case invalidResponse
@@ -1191,12 +1193,13 @@ final class MusicPlayer: ObservableObject {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
 
         if let artURL = track.artworkURL {
-            Task {
+            Task { @MainActor in
                 if let (data, _) = try? await URLSession.shared.data(from: artURL),
                    let image = UIImage(data: data) {
                     let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-                    info[MPMediaItemPropertyArtwork] = artwork
-                    MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+                    var updated = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+                    updated[MPMediaItemPropertyArtwork] = artwork
+                    MPNowPlayingInfoCenter.default().nowPlayingInfo = updated
                 }
             }
         }

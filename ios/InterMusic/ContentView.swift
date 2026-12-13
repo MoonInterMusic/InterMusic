@@ -1089,12 +1089,7 @@ struct NowPlayingSheet: View {
     let onPickPlaylist: (Track) -> Void
 
     var body: some View {
-        ZStack {
-            AmbientArtworkBackdrop(
-                url: player.currentTrack?.artworkURL,
-                accent: settings.accentColor
-            )
-
+        Group {
             if let track = player.currentTrack {
                 VStack(spacing: 0) {
                     // Top Grabber & Header
@@ -1283,7 +1278,14 @@ struct NowPlayingSheet: View {
                     .liquidGlass(cornerRadius: 24, opacity: 0.25)
                     .padding(.bottom, 20)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+        }
+        .background {
+            AmbientArtworkBackdrop(
+                url: player.currentTrack?.artworkURL,
+                accent: settings.accentColor
+            )
         }
         .sheet(isPresented: $showQueue) {
             QueueSheet()

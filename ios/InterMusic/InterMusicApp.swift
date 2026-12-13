@@ -4,6 +4,7 @@ import SwiftUI
 struct InterMusicApp: App {
     @StateObject private var catalog = CatalogViewModel()
     @StateObject private var library = MusicLibrary()
+    @StateObject private var settings = SettingsStore()
     @StateObject private var player = MusicPlayer()
 
     var body: some Scene {
@@ -11,10 +12,18 @@ struct InterMusicApp: App {
             ContentView()
                 .environmentObject(catalog)
                 .environmentObject(library)
+                .environmentObject(settings)
                 .environmentObject(player)
+                .tint(settings.accentColor)
                 .preferredColorScheme(.dark)
+                .onAppear {
+                    player.settingsStore = settings
+                    player.library = library
+                }
                 .task {
-                    await catalog.loadHome()
+                    if catalog.tracks.isEmpty {
+                        await catalog.loadHome()
+                    }
                 }
         }
     }

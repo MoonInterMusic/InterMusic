@@ -1,0 +1,90 @@
+name: iOS Release
+
+on:
+  push:
+    tags:
+      - 'ios-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag de version (ex: ios-v1.3.4)'
+        required: true
+        default: 'ios-v1.3.4'
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine version tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#ios-v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Build unsigned InterMusic.app
+        run: |
+          xcodebuild \
+            -project ios/InterMusic.xcodeproj \
+            -target InterMusic \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build-ios \
+            MARKETING_VERSION="${{ steps.meta.outputs.version }}" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package InterMusic.ipa
+        run: |
+          mkdir -p dist-ios/Payload
+          cp -R build-ios/Build/Products/Release-iphoneos/InterMusic.app dist-ios/Payload/
+          (cd dist-ios && zip -r -y InterMusic.ipa Payload)
+          cp build/icon.png dist-ios/InterMusic-icon.png
+
+      - name: Generate AltStore / SideStore source manifest
+        run: |
+          python3 ios/generate_altstore_source.py \
+            --ipa dist-ios/InterMusic.ipa \
+            --tag "${{ steps.meta.outputs.tag }}" \
+            --repository "${{ github.repository }}" \
+            --build-number "${{ github.run_number }}" \
+            --output dist-ios/AltStore-source.json
+
+      - name: Publish IPA release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist-ios/InterMusic.ipa --clobber
+          else
+            gh release create "$TAG" dist-ios/InterMusic.ipa \
+              --title "InterMusic iOS $TAG" \
+              --notes "IPA non signée pour AltStore / SideStore."
+          fi
+
+      - name: Publish AltStore source release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view ios-source >/dev/null 2>&1; then
+            gh release upload ios-source dist-ios/AltStore-source.json dist-ios/InterMusic-icon.png --clobber
+          else
+            gh release create ios-source dist-ios/AltStore-source.json dist-ios/InterMusic-icon.png \
+              --title "InterMusic AltStore / SideStore Source" \
+              --notes "Source JSON pour AltStore et SideStore."
+          fi

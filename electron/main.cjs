@@ -2,6 +2,8 @@
 const { app, BrowserWindow, ipcMain, shell, session, screen, dialog } = require('electron');
 const { registerSetupIpc, runUninstall } = require('./setup.cjs');
 const http = require('http');
+const dgram = require('dgram');
+const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const discord = require('./discord.cjs');
@@ -12,6 +14,13 @@ const IS_UNINSTALL = process.argv.includes('--uninstall');
 const IS_SETUP = !IS_UNINSTALL && (process.argv.includes('--setup') || process.env.INTERMUSIC_SETUP === '1' || EXE_NAME.includes('setup'));
 // The installer must not share (and lock) the profile of an InterMusic that may be running.
 if (IS_SETUP) app.setPath('userData', path.join(app.getPath('temp'), 'InterMusic-Setup-profile'));
+
+// Reduce Chromium / V8 RAM footprint: cap V8 old-space, limit HTTP disk cache, disable unused subsystems.
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=256');
+app.commandLine.appendSwitch('disk-cache-size', String(50 * 1024 * 1024));
+app.commandLine.appendSwitch('disable-features', 'Spellcheck,AutofillServerCommunication');
+app.commandLine.appendSwitch('disable-background-networking');
+app.commandLine.appendSwitch('disable-component-update');
 
 // Fixed port: the YouTube embed needs an http origin, and localStorage ("Ma liste") is tied to it.
 const PORT = 47831;
@@ -36,12 +45,22 @@ const cleanQuery = q => q
 
 // Search results survive restarts: a track already played starts instantly.
 const CACHE_FILE = path.join(app.getPath('userData'), 'yt-cache.json');
+const MAX_YT_CACHE = 500;
 let ytCache = new Map();
-try { ytCache = new Map(Object.entries(JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8')))); } catch {}
+try {
+  const entries = Object.entries(JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8')));
+  ytCache = new Map(entries.slice(-MAX_YT_CACHE));
+} catch {}
 let saveTimer;
 const saveCache = () => {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => fs.promises.writeFile(CACHE_FILE, JSON.stringify(Object.fromEntries(ytCache))).catch(() => {}), 2000);
+};
+const setYtCache = (key, val) => {
+  ytCache.delete(key);
+  ytCache.set(key, val);
+  if (ytCache.size > MAX_YT_CACHE) ytCache.delete(ytCache.keys().next().value);
+  saveCache();
 };
 const ytInFlight = new Map();
 
@@ -168,7 +187,7 @@ ipcMain.handle('yt', async (_, payload) => {
   if (cached && cached.length) return cached;
   if (!ytInFlight.has(key)) {
     ytInFlight.set(key, resolveYt(opts).then(ids => {
-      if (ids.length) { ytCache.set(key, ids); saveCache(); }
+      if (ids.length) setYtCache(key, ids);
       return ids;
     }).finally(() => ytInFlight.delete(key)));
   }
@@ -342,6 +361,7 @@ ipcMain.handle('lyrics-search', async (_, text) => {
 });
 
 // Fetch synced/plain lyrics from LRCLIB (no API key required).
+const MAX_LYRICS_CACHE = 50;
 const lyricsCache = new Map();
 ipcMain.handle('lyrics', (_, payload) => getLyrics(payload));
 async function getLyrics({ artist, title, album, duration }) {
@@ -378,7 +398,11 @@ async function getLyrics({ artist, title, album, duration }) {
   }
 
   const out = hit ? { synced: hit.syncedLyrics || '', plain: hit.plainLyrics || '', instrumental: !!hit.instrumental, duration: hit.duration || 0 } : null;
-  if (out) lyricsCache.set(key, out);
+  if (out) {
+    lyricsCache.delete(key);
+    lyricsCache.set(key, out);
+    if (lyricsCache.size > MAX_LYRICS_CACHE) lyricsCache.delete(lyricsCache.keys().next().value);
+  }
   return out;
 }
 
@@ -391,8 +415,18 @@ ipcMain.handle('playlist', async (_, url) => {
   const [, site, kind, id] = m;
   if (site === 'deezer') {
     const dz = p => fetch(`https://api.deezer.com/${kind}/${id}${p}`).then(r => r.json());
-    const [info, list] = await Promise.all([dz(''), dz('/tracks?limit=1000')]);
+    const info = await dz('');
     if (info.error) throw new Error('Playlist introuvable');
+    // Every track: follow Deezer's pages until the end (no size limit).
+    const all = [];
+    let next = `https://api.deezer.com/${kind}/${id}/tracks?limit=400&index=0`;
+    for (let guard = 0; next && guard < 100; guard++) {
+      const page = await fetch(next).then(r => r.json());
+      if (page.error) break;
+      all.push(...(page.data || []));
+      next = page.next || null;
+    }
+    const list = { data: all };
     const cover = info.picture_xl || info.cover_xl;
     return {
       id: `dz-${id}`, name: info.title, imgUrl: cover, source: 'Deezer',
@@ -419,7 +453,7 @@ function serve() {
       let file = path.join(DIST, decodeURIComponent(req.url.split('?')[0]));
       if (!file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(DIST, 'index.html');
       res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
-      res.end(fs.readFileSync(file));
+      fs.createReadStream(file).pipe(res);
     });
     server.once('error', err => {
       if (err.code === 'EADDRINUSE') server.listen(0, '127.0.0.1', () => resolve(server.address().port));
@@ -442,6 +476,11 @@ ipcMain.on('win-action', (_, action) => {
   else if (action === 'close') mainWin.close();
 });
 
+function destroyMini() {
+  if (miniWin && !miniWin.isDestroyed()) miniWin.destroy();
+  miniWin = null;
+}
+
 ipcMain.handle('set-settings', (_, s) => {
   if (typeof s?.miniPlayer === 'boolean') miniEnabled = s.miniPlayer;
   if (typeof s?.discordLyrics === 'boolean') {
@@ -449,7 +488,7 @@ ipcMain.handle('set-settings', (_, s) => {
     if (!discordLyrics) stopRpcLyrics(); else tickRpcLyrics();
   }
   if (typeof s?.discordClientId === 'string') discord.setClientId(s.discordClientId);
-  if (!miniEnabled && miniWin && !miniWin.isDestroyed()) miniWin.hide();
+  if (!miniEnabled) destroyMini();
 });
 
 ipcMain.handle('clear-yt-cache', () => {
@@ -471,7 +510,7 @@ ipcMain.on('mini-action', (_, action) => {
       mainWin.show();
       mainWin.focus();
     }
-    if (miniWin && !miniWin.isDestroyed()) miniWin.hide();
+    destroyMini();
     return;
   }
   if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('mini-action', action);
@@ -491,7 +530,7 @@ function ensureMini() {
     resizable: false,
     skipTaskbar: true,
     show: false,
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs') },
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), spellcheck: false },
   });
   miniWin.loadURL(`${activeBaseUrl}?mini=1`);
   miniWin.webContents.once('did-finish-load', () => {
@@ -501,6 +540,56 @@ function ensureMini() {
 }
 
 const ICON = path.join(__dirname, '..', 'build', 'icon.png');
+
+// Local Wi-Fi Remote Control server (HTTP :47832 + UDP discovery beacon :47833) for InterMusic iOS.
+let remoteServer = null;
+let remoteBeaconTimer = null;
+function startRemoteServer() {
+  if (remoteServer) return;
+  try {
+    remoteServer = http.createServer((req, res) => {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+      if (req.method === 'GET' && req.url === '/api/remote/state') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ host: os.hostname(), state: latestMiniState || null }));
+      }
+      if (req.method === 'POST' && req.url === '/api/remote/action') {
+        let body = '';
+        req.on('data', chunk => { body += chunk; if (body.length > 4096) req.destroy(); });
+        req.on('end', () => {
+          try {
+            const { action } = JSON.parse(body || '{}');
+            if (['toggle', 'next', 'prev'].includes(action) && mainWin && !mainWin.isDestroyed()) {
+              mainWin.webContents.send('mini-action', action);
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true }));
+          } catch {
+            res.writeHead(400); res.end();
+          }
+        });
+        return;
+      }
+      res.writeHead(404); res.end();
+    });
+    remoteServer.on('error', () => {});
+    remoteServer.listen(47832, '0.0.0.0');
+
+    const sock = dgram.createSocket('udp4');
+    sock.on('error', () => {});
+    sock.bind(() => {
+      try { sock.setBroadcast(true); } catch {}
+      const payload = Buffer.from(JSON.stringify({ app: 'InterMusic', host: os.hostname(), port: 47832 }));
+      const sendBeacon = () => { try { sock.send(payload, 0, payload.length, 47833, '255.255.255.255'); } catch {} };
+      sendBeacon();
+      remoteBeaconTimer = setInterval(sendBeacon, 2000);
+      remoteBeaconTimer.unref();
+    });
+  } catch {}
+}
 
 async function createWindow() {
   if (IS_SETUP) {
@@ -521,7 +610,7 @@ async function createWindow() {
     frame: false,
     title: 'InterMusic', backgroundColor: '#0c0c0e', autoHideMenuBar: true,
     ...(fs.existsSync(ICON) ? { icon: ICON } : {}),
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), backgroundThrottling: false },
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), spellcheck: false },
   });
   mainWin = win;
   win.on('maximize', () => win.webContents.send('win-max', true));
@@ -541,11 +630,10 @@ async function createWindow() {
       m.showInactive();
     }
   });
-  const hideMini = () => { if (miniWin && !miniWin.isDestroyed()) miniWin.hide(); };
-  win.on('restore', hideMini);
-  win.on('show', hideMini);
+  win.on('restore', destroyMini);
+  win.on('show', destroyMini);
   win.on('closed', () => {
-    if (miniWin && !miniWin.isDestroyed()) miniWin.destroy();
+    destroyMini();
     discord.clear();
   });
 }
@@ -567,14 +655,17 @@ else {
       cb({ responseHeaders: headers });
     });
     createWindow();
+    if (!IS_SETUP) startRemoteServer();
     if (app.isPackaged && !IS_SETUP) {
       setTimeout(async () => {
         try {
-          const r = await fetchT('https://api.github.com/repos/MoonInterMusic/InterMusic/releases/latest', {
+          const r = await fetchT('https://api.github.com/repos/MoonInterMusic/InterMusic/releases?per_page=20', {
             headers: { 'User-Agent': 'InterMusic' },
           }, 6000);
           if (!r.ok) return;
-          const rel = await r.json();
+          const list = await r.json();
+          const rel = Array.isArray(list) ? list.find(x => !x.draft && !x.prerelease && /^v\d/.test(String(x.tag_name || ''))) : null;
+          if (!rel) return;
           const latest = String(rel.tag_name || '').replace(/^v/, '');
           const cur = app.getVersion();
           const cmp = (a, b) => a.split('.').map(Number).reduce((acc, v, i) => acc || (v - (b.split('.').map(Number)[i] || 0)), 0);

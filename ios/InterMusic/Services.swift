@@ -2,6 +2,7 @@ import AVFoundation
 import Combine
 import Foundation
 import MediaPlayer
+import Network
 import SwiftUI
 import UIKit
 
@@ -1261,5 +1262,142 @@ final class MusicPlayer: ObservableObject {
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = currentTime
         info[MPMediaItemPropertyPlaybackDuration] = duration
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+}
+
+// MARK: - Local Wi-Fi Desktop Remote Controller
+
+struct DiscoveredPC: Identifiable, Hashable {
+    var id: String { ip }
+    let host: String
+    let ip: String
+    let port: Int
+}
+
+struct RemoteDesktopState {
+    let host: String
+    let title: String
+    let artist: String
+    let artworkURL: URL?
+    let isPlaying: Bool
+}
+
+@MainActor
+final class DesktopRemoteController: ObservableObject {
+    @Published private(set) var discoveredPCs: [DiscoveredPC] = []
+    @Published private(set) var connectedPC: DiscoveredPC?
+    @Published private(set) var remoteState: RemoteDesktopState?
+    @Published var errorMessage: String?
+
+    private var listener: NWListener?
+    private var pollTask: Task<Void, Never>?
+
+    func startDiscovery() {
+        guard listener == nil else { return }
+        do {
+            let params = NWParameters.udp
+            params.allowLocalEndpointReuse = true
+            let l = try NWListener(using: params, on: NWEndpoint.Port(rawValue: 47833)!)
+            l.newConnectionHandler = { [weak self] conn in
+                conn.start(queue: .global(qos: .utility))
+                conn.receiveMessage { data, _, _, _ in
+                    defer { conn.cancel() }
+                    guard let data,
+                          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          json["app"] as? String == "InterMusic",
+                          let host = json["host"] as? String,
+                          let port = json["port"] as? Int else { return }
+                    let ip: String
+                    if case let .hostPort(h, _) = conn.endpoint {
+                        ip = "\(h)".replacingOccurrences(of: "%.*", with: "", options: .regularExpression)
+                    } else {
+                        return
+                    }
+                    let pc = DiscoveredPC(host: host, ip: ip, port: port)
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        if !self.discoveredPCs.contains(where: { $0.ip == pc.ip }) {
+                            self.discoveredPCs.append(pc)
+                        }
+                    }
+                }
+            }
+            l.start(queue: .global(qos: .utility))
+            listener = l
+        } catch {}
+    }
+
+    func connect(to pc: DiscoveredPC) {
+        connectedPC = pc
+        errorMessage = nil
+        startPolling()
+    }
+
+    func connectManual(ip: String) {
+        let cleaned = ip.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        connect(to: DiscoveredPC(host: cleaned, ip: cleaned, port: 47832))
+    }
+
+    func disconnect() {
+        pollTask?.cancel()
+        pollTask = nil
+        connectedPC = nil
+        remoteState = nil
+    }
+
+    func sendAction(_ action: String) {
+        guard let pc = connectedPC,
+              let url = URL(string: "http://\(pc.ip):\(pc.port)/api/remote/action") else { return }
+        Task {
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 3
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: ["action": action])
+            _ = try? await URLSession.shared.data(for: req)
+            await fetchStateOnce()
+        }
+    }
+
+    private func startPolling() {
+        pollTask?.cancel()
+        pollTask = Task {
+            while !Task.isCancelled && connectedPC != nil {
+                await fetchStateOnce()
+                try? await Task.sleep(for: .milliseconds(1500))
+            }
+        }
+    }
+
+    private func fetchStateOnce() async {
+        guard let pc = connectedPC,
+              let url = URL(string: "http://\(pc.ip):\(pc.port)/api/remote/state") else { return }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 3
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return
+            }
+            let host = json["host"] as? String ?? pc.host
+            let state = json["state"] as? [String: Any]
+            let track = state?["track"] as? [String: Any]
+            let title = track?["name"] as? String ?? "Aucune lecture sur le PC"
+            let artist = track?["artist"] as? String ?? host
+            let imgStr = track?["imgUrl"] as? String ?? ""
+            let isPlaying = (state?["playing"] as? Bool) ?? false
+            remoteState = RemoteDesktopState(
+                host: host,
+                title: title,
+                artist: artist,
+                artworkURL: URL(string: imgStr),
+                isPlaying: isPlaying
+            )
+            errorMessage = nil
+        } catch {
+            errorMessage = "Impossible de joindre \(pc.host) (\(pc.ip))."
+        }
     }
 }

@@ -1080,11 +1080,13 @@ struct NowPlayingSheet: View {
     @EnvironmentObject private var player: MusicPlayer
     @EnvironmentObject private var library: MusicLibrary
     @EnvironmentObject private var settings: SettingsStore
+    @EnvironmentObject private var remote: DesktopRemoteController
     @Environment(\.dismiss) private var dismiss
 
     @State private var showLyrics = false
     @State private var showQueue = false
     @State private var showEq = false
+    @State private var showRemote = false
 
     let onPickPlaylist: (Track) -> Void
 
@@ -1272,6 +1274,12 @@ struct NowPlayingSheet: View {
                                 .font(.title3)
                                 .foregroundStyle(.white.opacity(0.75))
                         }
+
+                        Button { showRemote = true } label: {
+                            Image(systemName: remote.connectedPC != nil || !remote.discoveredPCs.isEmpty ? "desktopcomputer.and.arrow.down" : "desktopcomputer")
+                                .font(.title3)
+                                .foregroundStyle(remote.connectedPC != nil ? settings.accentColor : .white.opacity(0.75))
+                        }
                     }
                     .padding(.horizontal, 28)
                     .padding(.vertical, 12)
@@ -1294,6 +1302,11 @@ struct NowPlayingSheet: View {
         }
         .sheet(isPresented: $showEq) {
             EqualizerSheet()
+                .environmentObject(settings)
+        }
+        .sheet(isPresented: $showRemote) {
+            RemoteControlSheet()
+                .environmentObject(remote)
                 .environmentObject(settings)
         }
     }
@@ -1604,8 +1617,10 @@ struct SettingsView: View {
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var player: MusicPlayer
     @EnvironmentObject private var library: MusicLibrary
+    @EnvironmentObject private var remote: DesktopRemoteController
 
     @State private var showEq = false
+    @State private var showRemote = false
     @State private var showWipeAlert = false
     @State private var cacheCleared = false
 
@@ -1658,6 +1673,14 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+                    Button { showRemote = true } label: {
+                        HStack {
+                            Label("Contrôler mon PC (Wi-Fi)", systemImage: "desktopcomputer")
+                            Spacer()
+                            Text(remote.connectedPC?.host ?? (remote.discoveredPCs.isEmpty ? "Rechercher" : "\(remote.discoveredPCs.count) détecté"))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
 
                 Section("Données & Cache") {
@@ -1689,13 +1712,18 @@ struct SettingsView: View {
                     HStack {
                         Text("InterMusic iOS")
                         Spacer()
-                        Text("v1.3.6").foregroundStyle(.secondary)
+                        Text("v1.3.9").foregroundStyle(.secondary)
                     }
                 }
             }
             .navigationTitle("Réglages")
             .sheet(isPresented: $showEq) {
                 EqualizerSheet().environmentObject(settings)
+            }
+            .sheet(isPresented: $showRemote) {
+                RemoteControlSheet()
+                    .environmentObject(remote)
+                    .environmentObject(settings)
             }
             .alert("Tout effacer ?", isPresented: $showWipeAlert) {
                 Button("Effacer", role: .destructive) { library.wipeAll() }
@@ -1838,5 +1866,107 @@ struct ArtworkView: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+}
+
+// MARK: - Remote PC Control Sheet (Wi-Fi)
+
+struct RemoteControlSheet: View {
+    @EnvironmentObject private var remote: DesktopRemoteController
+    @EnvironmentObject private var settings: SettingsStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var manualIP = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let pc = remote.connectedPC {
+                    Section("Connecté à \(pc.host)") {
+                        if let st = remote.remoteState {
+                            HStack(spacing: 14) {
+                                ArtworkView(url: st.artworkURL, size: 64, cornerRadius: 12)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(st.title).font(.headline).lineLimit(1)
+                                    Text(st.artist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                            .padding(.vertical, 6)
+
+                            HStack(spacing: 36) {
+                                Spacer()
+                                Button { remote.sendAction("prev") } label: {
+                                    Image(systemName: "backward.fill").font(.title2)
+                                }
+                                Button { remote.sendAction("toggle") } label: {
+                                    Image(systemName: st.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                                        .font(.system(size: 52))
+                                        .foregroundStyle(settings.accentColor)
+                                }
+                                Button { remote.sendAction("next") } label: {
+                                    Image(systemName: "forward.fill").font(.title2)
+                                }
+                                Spacer()
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.vertical, 8)
+                        } else {
+                            ProgressView("Connexion à \(pc.host)...")
+                        }
+
+                        if let err = remote.errorMessage {
+                            Text(err).font(.caption).foregroundStyle(.red)
+                        }
+
+                        Button("Se déconnecter", role: .destructive) {
+                            remote.disconnect()
+                        }
+                    }
+                }
+
+                Section("Ordinateurs détectés sur le Wi-Fi") {
+                    if remote.discoveredPCs.isEmpty {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Recherche d'InterMusic PC sur le réseau local...")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        ForEach(remote.discoveredPCs) { pc in
+                            Button {
+                                remote.connect(to: pc)
+                            } label: {
+                                HStack {
+                                    Label(pc.host, systemImage: "desktopcomputer")
+                                    Spacer()
+                                    Text(pc.ip).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section("Connexion manuelle (IP locale)") {
+                    HStack {
+                        TextField("Ex: 192.168.1.25", text: $manualIP)
+                            .keyboardType(.decimalPad)
+                        Button("Connecter") {
+                            remote.connectManual(ip: manualIP)
+                        }
+                        .disabled(manualIP.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+            .navigationTitle("Contrôler le PC")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Fermer") { dismiss() }
+                }
+            }
+            .onAppear {
+                remote.startDiscovery()
+            }
+        }
     }
 }

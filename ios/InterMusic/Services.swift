@@ -89,7 +89,18 @@ actor InnerTubeService {
         let all = await primary + secondary
 
         let ranked = rankVideos(all, title: cleaned, artist: artist, targetDur: duration)
-        let finalIds = ranked.isEmpty ? Array(Set(all.map(\.id))).prefix(10).map { $0 } : ranked
+        var finalIds = ranked
+        if finalIds.isEmpty {
+            var seen = Set<String>()
+            finalIds = all.filter { v in
+                guard !v.id.isEmpty, !seen.contains(v.id) else { return false }
+                seen.insert(v.id)
+                if duration > 0 && v.duration > 0 {
+                    return v.duration >= 30 && abs(v.duration - duration) <= 60
+                }
+                return v.duration == 0 || v.duration <= 600
+            }.prefix(10).map(\.id)
+        }
         if !finalIds.isEmpty {
             idCache[key] = finalIds
             saveCache()
@@ -899,8 +910,10 @@ final class MusicPlayer: ObservableObject {
     private let catalogService = CatalogService()
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var failObserver: NSObjectProtocol?
     private var playTask: Task<Void, Never>?
     private var sleepTask: Task<Void, Never>?
+    private var isSeeking = false
 
     weak var settingsStore: SettingsStore?
     weak var library: MusicLibrary?
@@ -911,13 +924,16 @@ final class MusicPlayer: ObservableObject {
         setupRemoteCommands()
 
         timeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
+            forInterval: CMTime(seconds: 0.2, preferredTimescale: 600),
             queue: .main
         ) { [weak self] time in
-            guard let self else { return }
-            self.currentTime = time.seconds.isFinite ? time.seconds : 0
+            guard let self, !self.isSeeking else { return }
+            let sec = time.seconds
+            if sec.isFinite && sec >= 0 {
+                self.currentTime = sec
+            }
             if let itemDuration = self.player.currentItem?.duration.seconds,
-               itemDuration.isFinite, itemDuration > 0 {
+               itemDuration.isFinite, itemDuration > 1, itemDuration < 36000 {
                 self.duration = itemDuration
             }
             self.updateNowPlayingElapsed()
@@ -927,6 +943,7 @@ final class MusicPlayer: ObservableObject {
     deinit {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        if let failObserver { NotificationCenter.default.removeObserver(failObserver) }
     }
 
     func play(_ track: Track, in list: [Track]? = nil) {
@@ -1011,11 +1028,24 @@ final class MusicPlayer: ObservableObject {
         seekToSeconds(target)
     }
 
+    func beginSeeking() {
+        isSeeking = true
+    }
+
+    func updateSeekPreview(to seconds: TimeInterval) {
+        currentTime = max(0, min(duration > 0 ? duration : seconds, seconds))
+    }
+
     func seekToSeconds(_ seconds: TimeInterval) {
         let clamped = max(0, min(duration > 0 ? duration : seconds, seconds))
-        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600))
+        isSeeking = true
         currentTime = clamped
-        updateNowPlayingElapsed()
+        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in
+                self?.isSeeking = false
+                self?.updateNowPlayingElapsed()
+            }
+        }
     }
 
     func next() {
@@ -1123,9 +1153,19 @@ final class MusicPlayer: ObservableObject {
             activeSourceLabel = source
             duration = resolvedDur
 
-            let item = AVPlayerItem(url: finalURL)
+            let asset = AVURLAsset(url: finalURL)
+            if let assetDur = try? await asset.load(.duration).seconds,
+               assetDur.isFinite, assetDur > 1, assetDur < 36000 {
+                duration = assetDur
+            }
+            guard !Task.isCancelled else { return }
+
+            let item = AVPlayerItem(asset: asset)
             if let endObserver {
                 NotificationCenter.default.removeObserver(endObserver)
+            }
+            if let failObserver {
+                NotificationCenter.default.removeObserver(failObserver)
             }
             endObserver = NotificationCenter.default.addObserver(
                 forName: .AVPlayerItemDidPlayToEndTime,
@@ -1141,6 +1181,15 @@ final class MusicPlayer: ObservableObject {
                     } else {
                         self.next()
                     }
+                }
+            }
+            failObserver = NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemFailedToPlayToEndTime,
+                object: item,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.next()
                 }
             }
 

@@ -1,6 +1,6 @@
 {
   "name": "intermusic",
-  "version": "1.3.4",
+  "version": "1.3.5",
   "description": "Lecteur de musique desktop sous Electron",
   "author": "MoonInterMusic",
   "type": "module",
@@ -62,5 +62,8 @@
       "splashImage": "build/installerSplash.bmp",
       "unpackDirName": "InterMusic-Setup-app"
     }
+  },
+  "allowScripts": {
+    "electron@41.7.1": true
   }
 }
